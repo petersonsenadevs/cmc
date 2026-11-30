@@ -13,6 +13,7 @@
 // If anything here fails, the prompt goes on to the command hooks beneath,
 // which hold it the old way: a message is never lost because of this layer.
 
+import { placeItems, type KeptItem } from './attachments.ts';
 import { countHeld } from './indicator.ts';
 
 const DEFAULT_HOLD_PREFIX = ';;';
@@ -48,6 +49,8 @@ export interface InterfaceEngine {
   };
   prompt: {
     read(): Promise<{ text: string; cursor: number }>;
+    /** One pasted item of the prompt being submitted, in slices of base64 (it throws in engines without it). */
+    media(args: { id: string; offset?: number }): Promise<MediaSlice>;
     fill(args: { text: string; mode?: 'replace' | 'append' | 'insert' }): Promise<unknown>;
     submit(args: { text: string }): Promise<unknown>;
   };
@@ -59,6 +62,24 @@ export interface PromptSubmitEvent {
   text: string;
   command?: unknown;
   isMeta?: true;
+  /** The images and documents pasted into the prompt: their kind and handle, never their bytes. */
+  attachments?: readonly PromptAttachment[];
+}
+
+/** A pasted item of a submitted prompt, as the engine lists it. */
+export interface PromptAttachment {
+  type: 'image' | 'audio' | 'document';
+  mediaType?: string;
+  id?: string;
+}
+
+/** What `$.prompt.media` answers: a slice of the item, or why there is none. */
+export interface MediaSlice {
+  mediaType?: string;
+  base64?: string;
+  next?: number;
+  unreadable?: string;
+  deny?: string;
 }
 
 /** What `turn.complete` hands a hook: why the turn ended. */
@@ -220,6 +241,47 @@ export async function cli($: InterfaceEngine, args: readonly string[], stdin?: s
   // Options first, so a text that starts with "--" is not read as one.
   const argv = ['node', `${$.plugin.root}/bin/cmc.ts`, ...args, '--data-dir', dataDir ?? '', '--session', sessionId, ...(text === undefined ? [] : ['--', text])];
   return $.process.run(argv, { timeoutMs: 15000, ...(stdin === undefined ? {} : { stdin }) });
+}
+
+/** How many 4 MiB slices of one pasted item are read at most (the core keeps up to 20 MiB). */
+const MEDIA_SLICES = 6;
+
+/**
+ * Keeps one pasted item as a file of the session and returns its path, or
+ * nothing when it cannot be read or kept: the message is held all the same.
+ */
+async function keepItem($: InterfaceEngine, item: PromptAttachment): Promise<string | undefined> {
+  if (item.id === undefined) return undefined;
+  let base64 = '';
+  let mediaType = item.mediaType;
+  let offset: number | undefined = 0;
+  for (let slice = 0; offset !== undefined; slice += 1) {
+    if (slice === MEDIA_SLICES) return undefined;
+    const part: MediaSlice = await $.prompt.media({ id: item.id, ...(offset === 0 ? {} : { offset }) });
+    if (part.base64 === undefined) return undefined;
+    base64 += part.base64;
+    mediaType = part.mediaType ?? mediaType;
+    offset = part.next;
+  }
+  if (mediaType === undefined) return undefined;
+  const saved = await cli($, ['media', '--stdin', '--type', mediaType], base64);
+  return saved.exitCode === 0 ? saved.stdout.trim() : undefined;
+}
+
+/**
+ * The text of a held or dispatched message with what was pasted into it: each
+ * image or document kept as a file and named by its path, since nothing can put
+ * it back in the prompt box. Read while the prompt is still being submitted.
+ */
+export async function withAttachments($: InterfaceEngine, e: PromptSubmitEvent, text: string): Promise<string> {
+  const pasted = e.attachments ?? [];
+  if (pasted.length === 0) return text;
+  const kept: KeptItem[] = [];
+  for (const item of pasted) {
+    const path = await keepItem($, item).catch(() => undefined);
+    kept.push(path === undefined ? { type: item.type } : { type: item.type, path });
+  }
+  return placeItems(text, kept);
 }
 
 /** The hold and dispatch prefixes in force, read from the settings file each time (they may change). */
@@ -436,7 +498,7 @@ export const register = (on: InterfaceOn): void => {
     const prefix = await prefixes($);
     const task = messageToDispatch(e.text, prefix.dispatch);
     if (task !== null) {
-      const started = await cli($, ['dispatch', '--stdin'], task).catch(() => null);
+      const started = await cli($, ['dispatch', '--stdin'], await withAttachments($, e, task)).catch(() => null);
       // Not started here (a bad flag, say): the command hooks beneath answer it, with the reason.
       if (started === null || started.exitCode !== 0) return next(e);
       void clearBoxIfStill($, e.text).catch(() => undefined);
@@ -456,7 +518,7 @@ export const register = (on: InterfaceOn): void => {
       return result;
     }
 
-    const held = await cli($, ['hold', '--stdin', '--typed'], text).catch(() => null);
+    const held = await cli($, ['hold', '--stdin', '--typed'], await withAttachments($, e, text)).catch(() => null);
     // Not held here: the command hooks beneath hold it the old way.
     if (held === null || held.exitCode !== 0) return next(e);
 

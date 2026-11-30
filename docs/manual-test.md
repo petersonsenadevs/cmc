@@ -51,6 +51,7 @@ Make the terminal at least 110 columns wide.
 | C13 | **Stop** on a waiting subagent | It shows as cancelled. |
 | C15 | **Help** (key 5) | How cmc works, in sections: hold, send, subagents with `-m -e -w -s -a`, settings, the hub. |
 | C16 | `>> -m haiku -e low reply with the word plum` | One line `cmc: sent to subagent …`, the prompt box empty; in Subagents its row says "haiku · effort low" on its own line. |
+| C17 | While the agent works, paste an image (Alt+V or Ctrl+V) after `;; what is in ` and press Enter; then Send it | Held with the one-line notice; in Messages the text reads `what is in [Image #1: …/media/….png]` plus a line about Read; when it arrives the agent opens the file and describes the image. |
 | C14 | Settings: **Open the hub** → Only with /cmc; close the hub; `;; again` | The hub stays closed until `/cmc`. |
 
 Write down for each row: pass or fail, and anything that was unclear on screen.

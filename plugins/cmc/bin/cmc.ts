@@ -11,6 +11,7 @@ import { CmcError, errorCode } from '../lib/errors.ts';
 import { describeError, logEvent } from '../lib/log.ts';
 import { resolveDataDir, sessionDir } from '../lib/paths.ts';
 import { listAgents } from '../lib/agents-registry.ts';
+import { saveMedia } from '../lib/media.ts';
 import { addMessage, listMessages } from '../lib/queue.ts';
 import { updateState, readState } from '../lib/session-state.ts';
 import { armAtEnd, holdReceipt, release, select, sendMessages, takeMessages } from '../lib/release.ts';
@@ -38,6 +39,9 @@ The session is the one started in the current folder; name it with --session
                        the end of the turn like release (--now: prints the text to hand into
                        the running turn instead, and arms nothing)
   take <id>…           take messages out of the queue by id (after /send's prompt was accepted)
+  media --type <mime> --stdin
+                       keep an image or a PDF pasted into a message (base64 on standard input)
+                       as a file of the session, and print its path
   idle                 note that the agent is not working (the plugin calls it when a turn
                        is interrupted with Esc, which runs no Stop hook)
   dispatch [--pack|--fork] [--auto|--held] [--model <m>] [--effort <e>] <task> | --message <N> | --stdin
@@ -67,7 +71,7 @@ The session is the one started in the current folder; name it with --session
                        take every held message out of the queue and print it
 `;
 
-type ValueFlag = 'session' | 'data-dir' | 'format' | 'message' | 'model' | 'effort';
+type ValueFlag = 'session' | 'data-dir' | 'format' | 'message' | 'model' | 'effort' | 'type';
 type BooleanFlag = 'all' | 'pack' | 'fork' | 'auto' | 'held' | 'stdin' | 'now' | 'typed';
 type Flags = Partial<Record<ValueFlag, string> & Record<BooleanFlag, boolean>>;
 
@@ -84,6 +88,7 @@ const VALUE_FLAGS: ReadonlyMap<string, ValueFlag> = new Map([
   ['--message', 'message'],
   ['--model', 'model'],
   ['--effort', 'effort'],
+  ['--type', 'type'],
 ]);
 const BOOLEAN_FLAGS: ReadonlyMap<string, BooleanFlag> = new Map([
   ['--all', 'all'],
@@ -171,6 +176,13 @@ function idle({ flags, positional }: ParsedArgs): string {
   if (positional.length > 0) throw new CmcError('BAD_USAGE', `"idle" takes no arguments.\n\n${USAGE}`);
   updateState(targetDir(flags), { turnActive: false });
   return 'The agent is idle.';
+}
+
+function media({ flags, positional }: ParsedArgs): string {
+  if (flags.stdin !== true || flags.type === undefined || positional.length > 0) {
+    throw new CmcError('BAD_USAGE', `"media" takes --type <mime> and the bytes, base64, with --stdin.\n\n${USAGE}`);
+  }
+  return saveMedia(targetDir(flags), flags.type, readFileSync(0, 'utf8'));
 }
 
 const MESSAGE_ID = /^[0-9a-f]{8}$/;
@@ -372,6 +384,7 @@ function main(argv: readonly string[]): string {
   if (name === 'send') return sendCommand(parsed);
   if (name === 'take') return take(parsed);
   if (name === 'idle') return idle(parsed);
+  if (name === 'media') return media(parsed);
   if (name === 'drain') return drain(parsed);
   if (name === 'release') return releaseCommand(parsed);
   if (name === 'sessions') return sessions(parsed);

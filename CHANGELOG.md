@@ -4,6 +4,12 @@ All notable changes to cmc (Claude Message Control). Versions follow [Semantic V
 
 ## Unreleased
 
+### Added
+- Images and PDFs pasted into a held message or a `>> task` are no longer lost: cmc keeps each one as a file of the
+  session (`cmc media`) and the message names its path, so the agent opens it with Read when the message arrives. A
+  subagent given one may read that folder (`--add-dir`). If an item cannot be read, the message is held all the same
+  and says so.
+
 ### Fixed
 - After Esc, Claude Code does not take a plugin's prompt until you write something, so Send now and `/send` failed with
   "the session was stopped…". The messages now go to the prompt box: press Enter to send them; they stay held until

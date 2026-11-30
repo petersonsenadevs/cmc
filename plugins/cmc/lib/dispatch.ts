@@ -26,6 +26,7 @@ import {
 import { DEFAULT_CONFIG, EFFORTS, MODEL_NAME, PERMISSION_MODES, TOOL_NAME, loadConfig } from './config.ts';
 import { buildContextPack, packPrompt } from './context-pack.ts';
 import { CmcError, errorCode } from './errors.ts';
+import { mediaDir } from './media.ts';
 import { MAX_TEXT_LENGTH } from './queue.ts';
 import { headCommit, isGitRepo, settleWorktree, worktreeName } from './worktree.ts';
 
@@ -51,6 +52,8 @@ export interface BuildCommandOptions {
   model?: string;
   /** `--effort`; `inherit` or absent passes none. */
   effort?: string;
+  /** Folders outside its own it may read: the session's kept pasted images, when the task names them. */
+  addDirs?: readonly string[];
 }
 
 export interface DispatchOptions {
@@ -105,7 +108,7 @@ export function forkPrompt(task: string): string {
  * Builds the command line of a dispatched agent. Every value is one element
  * of the array; nothing is joined into a shell string.
  */
-export function buildCommand({ claude, mode, sessionId, worktree, permissionMode, tools, restrictTools = true, model, effort }: BuildCommandOptions): string[] {
+export function buildCommand({ claude, mode, sessionId, worktree, permissionMode, tools, restrictTools = true, model, effort, addDirs = [] }: BuildCommandOptions): string[] {
   if (model !== undefined && !MODEL_NAME.test(model)) throw new CmcError('BAD_MODEL', `"${model}" is not a model name.`);
   if (effort !== undefined && !EFFORTS.includes(effort)) throw new CmcError('BAD_EFFORT', `"${effort}" is not an effort; use one of ${EFFORTS.join(', ')}.`);
   if (!PERMISSION_MODES.includes(permissionMode)) {
@@ -129,6 +132,7 @@ export function buildCommand({ claude, mode, sessionId, worktree, permissionMode
   if (effort !== undefined && effort !== 'inherit') command.push('--effort', effort);
   if (mode === 'fork') command.push('--resume', sessionId, '--fork-session');
   if (worktree) command.push('--worktree', worktree);
+  for (const dir of addDirs) command.push('--add-dir', dir);
   return command;
 }
 
@@ -174,6 +178,8 @@ export function dispatch({
     restrictTools,
     ...(model === undefined ? {} : { model }),
     ...(effort === undefined ? {} : { effort }),
+    // A task with pasted images names their files, kept in the session's folder.
+    ...(task.includes(mediaDir(sessionDir)) ? { addDirs: [mediaDir(sessionDir)] } : {}),
   });
   const baseCommit = worktreeOfAgent === null ? null : headCommit(cwd);
   // A pack is a summary read from the transcript; when it cannot be read the

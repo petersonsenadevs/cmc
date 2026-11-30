@@ -128,6 +128,11 @@ them and they cost no tokens): `;;list`, `;;edit 2 new text`, `;;rm 2`, `;;clear
 `;;top 3`, `;;bottom 1`, `;;help`. With a space after the prefix it is a message: `;; clear the cache` is held,
 `;;clear` empties the queue.
 
+**Images.** Paste an image (or a PDF) into a held message, or into `>> task`, and it goes with it. Claude Code gives a
+plugin the image while you press Enter but lets nothing put it back in the prompt box, so cmc keeps it as a file of the
+session and writes its path into the message: `look at [Image #1: …/media/2026-…-a1b2c3d4.png]`. When the message
+arrives, the agent opens the file with its Read tool; a subagent is allowed to read that folder (`--add-dir`).
+
 When a turn ends with something still held, one line under the transcript says so. The queue survives closing and
 resuming the session (`claude --resume <id>`) and compactions; sessions inactive for 30 days are cleaned up.
 

@@ -7,7 +7,7 @@
 
 by [r3v3rs3](https://github.com/petersonsenadevs)
 
-[![Version](https://img.shields.io/badge/version-1.1.1-7C5CFF)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.1.2-7C5CFF)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2BB673)](LICENSE)
 [![Claude Code](https://img.shields.io/badge/Claude%20Code-%E2%89%A5%202.1.330-555)](https://code.claude.com/docs)
 [![Node.js](https://img.shields.io/badge/node-%E2%89%A5%2022.18-339933?logo=node.js&logoColor=white)](https://nodejs.org)
@@ -20,7 +20,7 @@ and it reaches the agent when its turn ends, without interrupting it; change, re
 tasks to **subagents** that work in parallel, in their own git worktree, and talk back to you. Everything from one panel
 beside the chat, the **cmc hub**, with the mouse or the keyboard.
 
-Version 1.1.1 · MIT license · see [CHANGELOG.md](CHANGELOG.md).
+Version 1.1.2 · MIT license · see [CHANGELOG.md](CHANGELOG.md).
 
 ## Requirements
 
@@ -80,7 +80,7 @@ Messages delivered when the turn ends · ;; holds for the agent · subagents get
 ┌───────────────────────────────────────┐
 │ Type a message to hold for the agent  │ [ Hold ]
 └───────────────────────────────────────┘
-                                                                                     v1.1.1  cmc
+                                                                                     v1.1.2  cmc
 ```
 
 | View (key) | What is in it |
@@ -168,7 +168,7 @@ Run `cmc` in a second terminal **in the folder where the session was started**: 
 them all.
 
 Installed from the marketplace, the command is in Claude Code's plugin cache, under a folder named after the version:
-`node ~/.claude/plugins/cache/r3v3rs3/cmc/1.1.1/bin/cmc.ts list` (an alias helps, since the path changes with each
+`node ~/.claude/plugins/cache/r3v3rs3/cmc/1.1.2/bin/cmc.ts list` (an alias helps, since the path changes with each
 update). From a checkout: `node /path/to/the/checkout/plugins/cmc/bin/cmc.ts`, or `npm link` in the repository.
 
 ## Settings file

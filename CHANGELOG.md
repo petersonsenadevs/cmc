@@ -2,7 +2,7 @@
 
 All notable changes to cmc (Claude Message Control). Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 1.1.2 — 2026-12-01
 
 ### Added
 - Images and PDFs pasted into a held message or a `>> task` are no longer lost: cmc keeps each one as a file of the

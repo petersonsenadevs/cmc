@@ -90,6 +90,10 @@ function engine(data: string, box = '') {
     clock: { sleep: async () => undefined },
     prompt: {
       read: async () => ({ text: state.box, cursor: state.box.length }),
+      // As an engine without pasted images to read: $.prompt.media throws there.
+      media: async () => {
+        throw new Error('no media in this engine');
+      },
       fill: async ({ text }) => {
         filled.push(text);
         state.box = text;
@@ -276,12 +280,34 @@ describe('interface: in a session', () => {
     assert.deepEqual(left(), ['one']);
   });
 
-  it('/send keeps the messages held when the engine refuses the prompt (as it does headless)', async () => {
+  it('after Esc the engine refuses a plugin prompt: the text goes to the prompt box for Enter, still held until sent', async () => {
+    const data = dataDir();
+    const world = engine(data);
+    const { submit, command } = await started(world);
+    await submit(world.$, { text: ';; kiwi' }, passed);
+    world.$.prompt.submit = async () => {
+      throw new Error('the session was stopped and nobody has sent a message since');
+    };
+    await command(world.$, { command: 'send', args: '' }, passed);
+    await until(() => world.filled.length > 0);
+    assert.deepEqual(world.filled, ['kiwi']);
+    assert.deepEqual(world.logged, ['cmc: Claude Code did not take it by itself (the session was stopped and nobody has sent a message since): it is in the prompt box, press Enter to send it.']);
+    const left = () => listMessages(sessionDir(data, SESSION)).messages.map((message) => message.text);
+    assert.deepEqual(left(), ['kiwi'], 'still held until the person sends it');
+    // The person presses Enter: the prompt carries it, and it leaves the queue.
+    await submit(world.$, { text: 'kiwi' }, passed);
+    assert.deepEqual(left(), []);
+  });
+
+  it('/send keeps the messages held when the engine refuses the prompt and there is no prompt box (headless)', async () => {
     const data = dataDir();
     const world = engine(data);
     const { submit, command } = await started(world);
     await submit(world.$, { text: ';; mango' }, passed);
     world.$.prompt.submit = async () => {
+      throw new Error('no prompt box');
+    };
+    world.$.prompt.fill = async () => {
       throw new Error('no prompt box');
     };
     await command(world.$, { command: 'send', args: '' }, passed);
@@ -550,5 +576,58 @@ describe('hooks module', () => {
     assert.deepEqual(events.filter((event) => event === 'session.start'), ['session.start']);
     assert.ok(events.includes('prompt.submit'));
     assert.ok(events.includes('command.run'));
+  });
+});
+
+describe('interface: images pasted into a message', () => {
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+  it('holds the image as a file of the session and the message names its path, read in slices', async () => {
+    const data = dataDir();
+    const world = engine(data, ';; what is wrong in [Image #1]');
+    const { submit } = await started(world);
+    const whole = PNG.toString('base64');
+    const reads: { id: string; offset?: number }[] = [];
+    world.$.prompt.media = async (args) => {
+      reads.push(args);
+      return args.offset === undefined
+        ? { mediaType: 'image/png', base64: whole.slice(0, 4), next: 3 }
+        : { mediaType: 'image/png', base64: whole.slice(4) };
+    };
+    const answer = await submit(world.$, { text: ';; what is wrong in [Image #1]', attachments: [{ type: 'image', mediaType: 'image/png', id: 'img-1' }] }, passed);
+    assert.deepEqual(answer, { drop: 'cmc: held (1) · /held or /send to send it' });
+    assert.deepEqual(reads, [{ id: 'img-1' }, { id: 'img-1', offset: 3 }]);
+    const [message] = listMessages(sessionDir(data, SESSION)).messages;
+    const path = /\[Image #1: (.+?)\]/.exec(message?.text ?? '')?.[1];
+    assert.ok(path !== undefined, message?.text);
+    assert.deepEqual(readFileSync(path), PNG);
+    assert.match(message?.text ?? '', /open each path with the Read tool/);
+  });
+
+  it('holds the message all the same when the image cannot be read, or the engine cannot read images', async () => {
+    const data = dataDir();
+    const world = engine(data);
+    const { submit } = await started(world);
+    const e = { text: ';; see this', attachments: [{ type: 'image' as const, id: 'img-2' }] };
+    await submit(world.$, e, passed);
+    world.$.prompt.media = async () => ({ unreadable: 'could not process the image' });
+    await submit(world.$, e, passed);
+    const texts = listMessages(sessionDir(data, SESSION)).messages.map((message) => message.text);
+    assert.deepEqual(texts, ['see this\n[Image: it could not be kept]', 'see this\n[Image: it could not be kept]']);
+  });
+
+  it('hands ">> task" its pasted image by path', async () => {
+    const world = engine(dataDir());
+    const { submit } = await started(world);
+    world.$.prompt.media = async () => ({ mediaType: 'image/png', base64: PNG.toString('base64') });
+    const stdins: string[] = [];
+    const run = world.$.process.run;
+    world.$.process.run = async (argv, init) => {
+      if (argv[2] === 'media') return run(argv, init);
+      stdins.push(init?.stdin ?? '');
+      return { exitCode: 0, stdout: 'Dispatched to agent ab12cd34: it inherits this conversation.', stderr: '' };
+    };
+    await submit(world.$, { text: '>> fix the layout in [Image #1]', attachments: [{ type: 'image', id: 'img-3' }] }, passed);
+    assert.match(stdins[0] ?? '', /^fix the layout in \[Image #1: .+\.png\]\n\(cmc: the attachments/);
   });
 });

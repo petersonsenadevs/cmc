@@ -122,6 +122,10 @@ function world() {
     },
     prompt: {
       read: async () => ({ text: box.text, cursor: box.text.length }),
+      // As an engine without pasted images to read: $.prompt.media throws there.
+      media: async () => {
+        throw new Error('no media in this engine');
+      },
       fill: async ({ text, mode }) => {
         box.text = mode === 'append' ? box.text + text : text;
       },
@@ -648,7 +652,7 @@ describe('panel: subagents', () => {
   it('writes to a subagent from its conversation: a waiting one gets it in its inbox', async () => {
     const w = world();
     await w.start();
-    agent(w, { id: 'cd34ef56', state: 'waiting', endedAt: null, runnerPid: process.pid, pid: process.pid });
+    agent(w, { id: 'cd34ef56', state: 'waiting', endedAt: null, startedAt: new Date().toISOString(), runnerPid: process.pid, pid: process.pid });
     chat(w, 'cd34ef56', [['you', 'first task'], ['agent', 'done']]);
     await press(await w.draw(), 'tab-agents');
     await press(await w.draw(), 'agent-pick-cd34ef56');
@@ -666,7 +670,7 @@ describe('panel: subagents', () => {
   it('still draws when the engine aborts its call for the subagents, with the last list it read', async () => {
     const w = world();
     await w.start();
-    agent(w, { id: 'ab12cd34', state: 'waiting', endedAt: null, runnerPid: process.pid, pid: process.pid });
+    agent(w, { id: 'ab12cd34', state: 'waiting', endedAt: null, startedAt: new Date().toISOString(), runnerPid: process.pid, pid: process.pid });
     await press(await w.draw(), 'tab-agents');
     assert.ok(keys(await w.draw()).includes('agent-pick-ab12cd34'));
     const run = w.$.process.run;
@@ -684,7 +688,7 @@ describe('panel: subagents', () => {
   it('a working subagent can be stopped, has no result to send yet, and says it reads messages after its step', async () => {
     const w = world();
     await w.start();
-    agent(w, { id: 'ef56ab78', state: 'running', endedAt: null, summary: null, mode: 'pack', runnerPid: process.pid, pid: process.pid });
+    agent(w, { id: 'ef56ab78', state: 'running', endedAt: null, summary: null, mode: 'pack', startedAt: new Date().toISOString(), runnerPid: process.pid, pid: process.pid });
     await press(await w.draw(), 'tab-agents');
     await press(await w.draw(), 'agent-pick-ef56ab78');
     const tree = await w.draw();

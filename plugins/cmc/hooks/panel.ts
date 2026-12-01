@@ -38,6 +38,7 @@ export const HELP: readonly { title: string; lines: readonly string[] }[] = Obje
     lines: [
       '";; your message" while the agent works: it is held, the agent is not interrupted, and it reaches the agent when its turn ends.',
       'While the agent is idle a held message waits for you. Type in the box of Messages to hold one without ";;".',
+      'Pasted images (and PDFs) are kept as files and the message names each path: the agent opens them with Read.',
     ],
   },
   {

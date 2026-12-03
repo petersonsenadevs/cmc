@@ -175,10 +175,10 @@ are about to type. The `projects` setting renames or recolours a folder:
 { "projects": { "D:\\Work\\shop": { "name": "shop", "color": "#38BDF8" } } }
 ```
 
-**Sessions tab.** Every open session on your computer (Claude Code lists them: `claude agents --json`), with what cmc
-knows of each, and the ones closed in the last week. **Open** shows the title Claude Code gave the session and its last
-messages, and a box to **write to it**: the message reaches that session at once when it is idle, after its current step
-while it works.
+**Sessions tab**, where the hub opens. Every open session on your computer (Claude Code lists them: `claude agents
+--json`), with what cmc knows of each, and the ones closed lately, grouped by what a click on one does. **details** shows
+the title Claude Code gave the session and its last messages, and a box to **write to it**: the message reaches that
+session at once when it is idle, after its current step while it works.
 
 **One terminal that switches.** Instead of a terminal per project, run your projects as Claude Code **background
 sessions** and keep one terminal for all of them:
@@ -187,15 +187,20 @@ sessions** and keep one terminal for all of them:
 node ~/.claude/plugins/cache/r3v3rs3/cmc/1.2.0/bin/cmc.ts home      # or the path the hub shows you
 ```
 
-`cmc home` shows the latest background session (or the one named: `cmc home shop`). In its hub, every other background
-session gets **Switch**: the terminal shows that one instead, and the one you left **keeps working in the background**.
-**Open in new tab** puts a session in a Windows Terminal tab of its own, titled and coloured as its project, for two side
-by side (elsewhere the hub shows the command). Leave with Ctrl+Z, as from `claude attach`. Sessions started with plain
-`claude` in a terminal of their own are listed too, but stay in their terminal.
+`cmc home` shows the latest background session (or the one named: `cmc home shop`); with none yet, it starts one in the
+folder you run it in. In its hub, a click on another background session shows that one in the window, and the one you
+left **keeps working in the background**. **Open in new tab** (in a session's details) puts it in a Windows Terminal tab
+of its own, titled and coloured as its project, for two side by side. Leave with Ctrl+Z, as from `claude attach`.
 
-**+ New session** offers the folders your sessions worked in, then a browser of folders and drives: **Start here** runs a
-background session there, named after the project, and switches to it. A closed session has **Resume**. A folder Claude
-Code does not trust yet needs `claude` run there once, as Claude Code asks; the hub says so.
+**Sessions in other terminals.** One started with plain `claude` in a terminal of its own is listed under "In other
+terminals": a click **brings it here**. Its cmc runs `/bg` in it, as if you typed it (a working session moves when its
+turn ends), and once it is in the background the window of `cmc home` shows it. A session without cmc 1.2.0 cannot be
+asked: type `/bg` in its terminal yourself, and it shows up in the background list.
+
+**+ New session** offers the folders your sessions worked in, a search by folder name (or a pasted path), and a browser
+of folders and drives: **Start here** runs a background session there, named after the project, and switches to it. A
+click on a closed session continues it. A folder Claude Code does not trust yet needs `claude` run there once, as Claude
+Code asks; the hub says so.
 
 ## From another terminal
 

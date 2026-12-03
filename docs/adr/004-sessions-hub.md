@@ -73,3 +73,19 @@ usage tab tracks what Claude Code really consumes.
   (`five_hour`, …), and the transcripts carry the tokens of every turn. Logging them per turn and per day shows how much
   each session and project spends, and whether the same tokens start to use up more of a window: a change in the limits
   shows as a jump in "% of the window per million tokens".
+
+## Addendum (2026-12-03): one click, and terminals brought in
+
+Tried by hand, the list read as a list of buttons to learn, and a session opened with plain `claude` could not reach
+the window of `cmc home` at all. Revised:
+
+- **The hub opens on Sessions**, and a session's row is itself the button: a click shows a background session in this
+  window (or opens it in a new tab when this window is not `cmc home`'s), continues a closed one, and brings one from
+  another terminal. Rows are grouped by what the click does; "details" keeps the last messages, the write box and the
+  new tab.
+- **Bring here.** Claude Code moves an interactive session to the background with `/background` (`/bg`), typed in that
+  session; no other process can do it, and attaching to a session another terminal holds is refused. A plugin can run a
+  slash command in its own session (`$.command.run`), so the hub asks the session's own cmc: `cmc bring <id>` writes
+  `to-background` in that session's folder, its cmc (looking every 2 s) runs `/background`, which Claude Code queues
+  until the session is idle, and the hub switches to it once `claude agents` lists it in the background, by id or, if
+  the id changed, as the new background session in the same folder. A session without this cmc is told to type `/bg`.

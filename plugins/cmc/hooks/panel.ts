@@ -83,10 +83,10 @@ export const HELP: readonly { title: string; lines: readonly string[] }[] = Obje
   {
     title: 'Sessions',
     lines: [
-      'Every Claude Code session on this computer, each in its project\'s colour: working, idle, or closed lately.',
-      'The row above the prompt says which project you are typing into. Open a session to read its last messages and write to it.',
-      'One terminal for all: run "cmc home" in it. Switch shows another background session there; the one you leave keeps working.',
-      '+ New session starts one in a recent project or a folder you browse to; Resume continues a closed one; Open in new tab puts one beside.',
+      'Every Claude Code session on this computer, each in its project\'s colour, grouped by what a click does. The row above the prompt says which project you are typing into.',
+      'One window for all: open it with "cmc home". Then a click on a background session shows it in this window; the one you leave keeps working.',
+      'A session in another terminal: a click brings it here (it moves to the background, as /bg in that terminal). A closed one: a click continues it.',
+      '+ New session starts one in a recent project or a folder you find or browse to. "details" shows a session\'s last messages, a box to write to it, and Open in new tab.',
     ],
   },
   {
@@ -252,7 +252,7 @@ type View = 'messages' | 'sessions' | 'agents' | 'activity' | 'settings' | 'help
 /** One line on top of each view: what it is and what can be done in it. */
 export const VIEW_HELP: Readonly<Record<View, string>> = Object.freeze({
   messages: 'What you hold for the agent. Click a message for its actions; type below to hold one without ";;".',
-  sessions: 'Every Claude Code session on this computer. Open one to see what it is on.',
+  sessions: 'Every Claude Code session on this computer. Click one to show it in this window.',
   agents: 'Subagents work apart, in their own worktree. Click one to see the conversation and write to it.',
   activity: 'What happened, newest first.',
   settings: 'How cmc behaves. Each change applies at once and is kept for next time.',
@@ -289,14 +289,19 @@ export function readManifest(text: string): ManifestInfo {
 }
 
 /** What the person is looking at: kept while the session lasts (a reload of the module starts over). */
+/** The view the hub opens on: the sessions, as the hub of every Claude on the machine. */
+const FIRST_VIEW: View = 'sessions';
+
 const ui = {
-  view: 'messages' as View,
+  view: FIRST_VIEW as View,
   /** The selected message or subagent, by id. */
   selected: null as string | null,
   /** The session opened in the Sessions tab, by id. */
   session: null as string | null,
   /** The folder the "New session" browser is in; null when it is closed. */
   browse: null as string | null,
+  /** A session asked to move here, until it shows in the background (or the wait ends). */
+  bringing: null as { id: string; cwd: string; name: string; known: string[]; since: number } | null,
   /** The browser's last search. */
   found: null as { query: string; found: { path: string; name: string }[] } | null,
   /** The message being edited in its row, by id. */
@@ -321,8 +326,14 @@ export function setBrowse(path: string | null): void {
   ui.browse = path;
 }
 
+/** Puts the hub on a view: for tests. */
+export function setView(view: View): void {
+  ui.view = view;
+}
+
 export function resetPanelState(): void {
-  ui.view = 'messages';
+  ui.view = FIRST_VIEW;
+  ui.bringing = null;
   ui.selected = null;
   ui.session = null;
   ui.browse = null;
@@ -559,10 +570,57 @@ async function tailOf($: InterfaceEngine, id: string): Promise<SessionTail> {
   return lastTail.id === id ? lastTail.tail : { title: null, lines: [] };
 }
 
+/** How long the hub waits for a session it asked to move here (a working one moves when its turn ends). */
+const BRING_WAIT_MS = 15 * 60_000;
+
+/**
+ * A session being brought here: once it shows in the background, this window
+ * switches to it (or says where it is, when this window cannot switch).
+ * After /bg it may come back under a new id, in the same folder.
+ */
+function settleBringing($: PanelEngine, sessions: readonly SessionEntry[], canSwitch: boolean): void {
+  const wanted = ui.bringing;
+  if (wanted === null) return;
+  if (Date.now() - wanted.since > BRING_WAIT_MS) {
+    ui.bringing = null;
+    noteActivity(`${wanted.name} did not move here. Type /bg in its terminal, then click it in the background list.`, true);
+    return;
+  }
+  const moved = sessions.find(
+    (session) =>
+      session.kind === 'background' &&
+      session.attachId !== undefined &&
+      session.status !== 'ended' &&
+      (session.id === wanted.id || (session.cwd === wanted.cwd && !wanted.known.includes(session.attachId))),
+  );
+  if (moved?.attachId === undefined) return;
+  ui.bringing = null;
+  if (canSwitch) void runCli($, ['switch', moved.attachId]);
+  else noteActivity(`${wanted.name} is in the background now: click it to open it in a new tab.`);
+}
+
+/** Asks a session in another terminal to move to the background; the list shows it coming, then this window switches to it. */
+function bringHere($: PanelEngine, target: SessionEntry, sessions: readonly SessionEntry[]): Promise<void> {
+  return act($, async () => {
+    const result = await cli($, ['bring', target.id]);
+    if (result.exitCode !== 0) return result.stdout.trim().replace(/^\[cmc\] /, '') || `${target.project.name} could not be asked to move.`;
+    const known = sessions.flatMap((session) => (session.attachId === undefined ? [] : [session.attachId]));
+    ui.bringing = { id: target.id, cwd: target.cwd, name: target.project.name, known, since: Date.now() };
+    ui.session = null;
+    return target.status === 'working' ? `${target.project.name} comes here when its current turn ends.` : `Bringing ${target.project.name} here…`;
+  });
+}
+
 /** The Sessions tab: the list, or the session opened from it. */
 async function drawSessionsView(el: PanelElements, $: PanelEngine): Promise<Element> {
+  // While a session is on its way here, the list is read at every redraw.
+  if (ui.bringing !== null) lastSessions = { at: 0, list: lastSessions.list };
   const sessions = await sessionsOf($);
   const own = await $.session.id();
+  const here = sessions.find((session) => session.id === own);
+  // This window runs "cmc home": a background session can be shown in it.
+  const canSwitch = here?.shown === true;
+  settleBringing($, sessions, canSwitch);
   const actions: SessionActions = {
     pick: (id) => act($, () => {
       ui.session = id;
@@ -579,15 +637,21 @@ async function drawSessionsView(el: PanelElements, $: PanelEngine): Promise<Elem
       return Promise.resolve(null);
     }),
     resume: (id) => startFromHub($, ['resume', id]),
+    openTab: (attachId) => runCli($, ['open-tab', attachId]),
+    bring: (id) => {
+      const target = sessions.find((session) => session.id === id);
+      return target === undefined ? Promise.resolve() : bringHere($, target, sessions);
+    },
+    ...(canSwitch ? { switchTo: (attachId: string) => runCli($, ['switch', attachId]) } : {}),
   };
   if (ui.browse !== null) return drawBrowser(el, await browserModel($, ui.browse, sessions), browserActions($));
   const now = Date.now();
-  const here = sessions.find((session) => session.id === own);
-  // This terminal runs "cmc home": each background session gets "Switch" on its row.
-  if (here?.shown === true) actions.switchTo = (id) => runCli($, ['switch', id]);
   const picked = ui.session === null ? undefined : sessions.find((session) => session.id === ui.session);
-  if (picked === undefined) return drawSessionList(el, sessions, own, actions, now);
-  return drawSessionDetail(el, picked, await tailOf($, picked.id), own, actions, sessionMoves(el, $, picked, here), now);
+  if (picked === undefined) {
+    const homeCommand = `node "${$.plugin.root}/bin/cmc.ts" home`;
+    return drawSessionList(el, sessions, { own, canSwitch, bringing: ui.bringing?.id ?? null, homeCommand, now }, actions);
+  }
+  return drawSessionDetail(el, picked, await tailOf($, picked.id), own, actions, sessionMoves(el, $, picked, own, canSwitch, actions), now);
 }
 
 /**
@@ -709,10 +773,14 @@ function runCli($: PanelEngine, args: readonly string[]): Promise<void> {
  * Only background sessions can be shown elsewhere; one with a terminal of its
  * own stays there.
  */
-function sessionMoves(el: PanelElements, $: PanelEngine, target: SessionEntry, here: SessionEntry | undefined): Element[] {
+function sessionMoves(el: PanelElements, $: PanelEngine, target: SessionEntry, own: string | null, canSwitch: boolean, actions: SessionActions): Element[] {
   const { Box, Text, Button, Input } = el;
-  if (target.id === here?.id) return [];
-  if (target.status === 'ended') return [Text({ dimColor: true, wrap: 'wrap', children: 'Closed. Resuming it from here comes next.' })];
+  if (target.id === own) return [];
+  if (target.status === 'ended') {
+    return [
+      Button({ key: `session-resume-${target.id}`, label: canSwitch ? 'Continue it here' : 'Continue it in the background', variant: 'primary', onPress: () => actions.resume(target.id) }),
+    ];
+  }
   // Under its name and colour, so it is clear which session the text goes to.
   const write = Input({
     key: `session-write-${target.id}`,
@@ -722,9 +790,13 @@ function sessionMoves(el: PanelElements, $: PanelEngine, target: SessionEntry, h
   });
   const id = target.attachId;
   if (id === undefined) {
-    return [write, Text({ dimColor: true, wrap: 'wrap', children: 'It runs in a terminal of its own: go there to see it. Sessions started in the background can be switched to from here.' })];
+    return [
+      write,
+      Button({ key: `session-bring-${target.id}`, label: 'Bring it here', variant: 'primary', onPress: () => actions.bring(target.id) }),
+      Text({ dimColor: true, wrap: 'wrap', children: 'It runs in a terminal of its own. Bring it here moves it to the background (as /bg in that terminal) and shows it in this window.' }),
+    ];
   }
-  const run = (args: readonly string[]) => runCli($, args);
+  const { switchTo } = actions;
   return [
     write,
     Box({
@@ -732,13 +804,10 @@ function sessionMoves(el: PanelElements, $: PanelEngine, target: SessionEntry, h
       flexDirection: 'row',
       columnGap: 1,
       children: [
-        here?.shown === true ? Button({ key: `session-switch-${id}`, label: 'Switch to it', variant: 'primary', onPress: () => run(['switch', id]) }) : null,
-        Button({ key: `session-tab-${id}`, label: 'Open in new tab', onPress: () => run(['open-tab', id]) }),
+        switchTo === undefined ? null : Button({ key: `session-switch-${id}`, label: 'Show it here', variant: 'primary', onPress: () => switchTo(id) }),
+        Button({ key: `session-tab-${id}`, label: 'Open in new tab', onPress: () => actions.openTab(id) }),
       ],
     }),
-    here?.shown === true
-      ? null
-      : Text({ dimColor: true, wrap: 'wrap', children: `To switch one terminal between sessions, run it as cmc's: node "${$.plugin.root}/bin/cmc.ts" home` }),
   ];
 }
 
@@ -810,6 +879,8 @@ export async function startPanel($: PanelEngine): Promise<void> {
     // Something new to look at: the hub opens by itself (panelAutoOpen), unless it is open already.
     const nowCounts = await counts();
     if (shouldAutoOpen(lastCounts, nowCounts, readModes(await settingsText($)).panelAutoOpen !== 'false') && !(await isOpen($))) {
+      // It opens on what is new: the message held, or the subagent started.
+      ui.view = nowCounts.held > lastCounts.held ? 'messages' : 'agents';
       await openPanel($).catch(() => undefined);
     }
     lastCounts = nowCounts;
@@ -956,40 +1027,55 @@ function startEditing(id: string): Promise<string | null> {
 }
 
 /** This session's project, as the row above the prompt shows it; nothing until it is known. */
-function projectLine(el: PanelElements): Element[] {
+/** Which project this window shows, in its own colour (as the row above the prompt), and whether its agent works. */
+function projectLine(el: PanelElements, working: boolean): Element {
+  const { Box, Text } = el;
   const project = currentIdentity();
-  if (project === undefined) return [];
-  return [el.Box({ key: 'project', children: el.Text({ color: project.color, bold: true, children: `● ${project.name}` }) })];
+  return Box({
+    key: 'project',
+    flexDirection: 'row',
+    columnGap: 1,
+    children: [
+      project === undefined ? null : Text({ color: project.color, bold: true, children: `● ${project.name}` }),
+      Text({ color: working ? COLORS.working : COLORS.done, children: working ? 'working' : 'idle' }),
+    ],
+  });
 }
 
-/** The title row: name, the agent's state, and the tabs. */
-function drawHeader(el: PanelElements, $: PanelEngine, working: boolean, atEnd: boolean, held: number, agents: AgentEntry[]): Element {
+/** The title: the mark beside the name, the author and this window's project; then the tabs. */
+function drawHeader(el: PanelElements, $: PanelEngine, working: boolean, held: number, agents: AgentEntry[]): Element {
   const { Box, Text, Button, Link } = el;
   const live = agents.filter((agent) => agent.state === 'running' || agent.state === 'starting').length;
   const tab = (view: View, label: string, hotkey: string) =>
     Button({ key: `tab-${view}`, label, hotkey, ...(ui.view === view ? { variant: 'primary' as const } : { dimColor: true }), onPress: () => act($, () => show(view)) });
   return Box({
     flexDirection: 'column',
+    gap: 1,
     children: [
-      // The mark (the logo's place), the name and the author, then the agent's state.
       Box({
         key: 'brand',
         flexDirection: 'row',
         columnGap: 3,
         children: [
           Box({ flexDirection: 'column', children: MARK.map((line) => Text({ bold: true, color: COLORS.accent, children: line })) }),
-          Box({ flexDirection: 'column', children: [Text({ bold: true, children: PRODUCT_NAME }), Link({ key: 'author', href: AUTHOR_URL, label: AUTHOR })] }),
+          Box({
+            flexDirection: 'column',
+            children: [
+              Box({ flexDirection: 'row', columnGap: 1, children: [Text({ bold: true, children: PRODUCT_NAME }), Link({ key: 'author', href: AUTHOR_URL, label: AUTHOR })] }),
+              projectLine(el, working),
+            ],
+          }),
         ],
       }),
-      // Which project this session is, in its own colour (the same as the row above the prompt).
-      ...projectLine(el),
-      Text({ color: working ? COLORS.working : COLORS.done, children: statusLine(working, atEnd) }),
+      // The tabs wrap to a second line when the pane is narrow, so none is cut off.
       Box({
+        key: 'tabs',
         flexDirection: 'row',
         columnGap: 1,
+        flexWrap: 'wrap',
         children: [
-          tab('messages', `Messages ${held}`, '1'),
-          tab('sessions', 'Sessions', '2'),
+          tab('sessions', 'Sessions', '1'),
+          tab('messages', `Messages ${held}`, '2'),
           tab('agents', `Subagents ${agents.length}${live > 0 ? ` (${live} working)` : ''}`, '3'),
           tab('activity', 'Activity', '4'),
           tab('settings', 'Settings', '5'),
@@ -1324,14 +1410,17 @@ export async function drawPanel($: PanelEngine, e: PaneRenderEvent): Promise<Ele
     ui.view === 'activity' || ui.view === 'help' || ui.activity.length === 0
       ? null
       : Box({ flexDirection: 'column', children: [Text({ dimColor: true, children: '─ Latest' }), drawActivity(el, ACTIVITY_SHOWN)] });
+  // How messages go is said where messages and subagents are, not on every view.
+  const aboutHolding = ui.view === 'messages' || ui.view === 'agents';
   const help = Box({
     flexDirection: 'column',
     children: [
       Text({ dimColor: true, wrap: 'wrap', children: VIEW_HELP[ui.view] }),
-      ui.view === 'settings' || ui.view === 'help' ? null : Text({ dimColor: true, italic: true, wrap: 'wrap', children: modesSummary(modes) }),
+      ui.view === 'messages' ? Text({ color: working ? COLORS.working : COLORS.done, children: statusLine(working, atEnd) }) : null,
+      aboutHolding ? Text({ dimColor: true, italic: true, wrap: 'wrap', children: modesSummary(modes) }) : null,
     ],
   });
-  return Box({ flexDirection: 'column', gap: 1, children: [drawHeader(el, $, working, atEnd, entries.length, agents), help, body, recent, drawFooter(el)] });
+  return Box({ flexDirection: 'column', gap: 1, children: [drawHeader(el, $, working, entries.length, agents), help, body, recent, drawFooter(el)] });
 }
 
 export const register = (on: PanelOn): void => {

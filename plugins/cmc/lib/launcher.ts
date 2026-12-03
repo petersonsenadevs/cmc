@@ -10,6 +10,7 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unwatchFile, watchFile } from 'node:fs';
 import { join } from 'node:path';
+import { TO_BACKGROUND } from '../hooks/heartbeat.ts';
 import { writeFileAtomic } from './atomic-write.ts';
 import { CmcError } from './errors.ts';
 import type { LiveSession } from './session-overview.ts';
@@ -81,6 +82,29 @@ export function requestSwitch(dataDir: string, fromSessionId: string, target: st
   }
   writeFileAtomic(join(launchersDir(dataDir), `${launcher.pid}.next`), target);
   return launcher;
+}
+
+/** A session id as Claude Code gives it (a UUID): the name of its folder. */
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Asks a session open in another terminal to move to the background: its cmc
+ * finds the request in its folder and runs /bg in it (hooks/heartbeat.ts).
+ * @throws CmcError NO_CMC when no cmc of this machine has that session: it runs without cmc, or an older one.
+ */
+export function requestBackground(dataDirs: readonly string[], sessionId: string): string[] {
+  if (!SESSION_ID.test(sessionId)) throw new CmcError('BAD_USAGE', `"${sessionId}" is not a session id.`);
+  const asked: string[] = [];
+  for (const dataDir of dataDirs) {
+    const folder = join(dataDir, 'sessions', sessionId);
+    if (!existsSync(folder)) continue;
+    writeFileAtomic(join(folder, TO_BACKGROUND), new Date().toISOString());
+    asked.push(folder);
+  }
+  if (asked.length === 0) {
+    throw new CmcError('NO_CMC', 'That session has no cmc that can move it. Type /bg in its terminal: it shows up in the background list, to show here.');
+  }
+  return asked;
 }
 
 /** The session to show first: the one named, else the most recently started background session. */

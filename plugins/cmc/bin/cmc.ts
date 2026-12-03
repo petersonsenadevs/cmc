@@ -15,7 +15,7 @@ import { saveMedia } from '../lib/media.ts';
 import { fileURLToPath } from 'node:url';
 import { projectName } from '../hooks/identity.ts';
 import { findFolders } from '../lib/folder-search.ts';
-import { requestSwitch, runLauncher, startBackground } from '../lib/launcher.ts';
+import { requestBackground, requestSwitch, runLauncher, startBackground } from '../lib/launcher.ts';
 import { liveSessions, sessionsOverview } from '../lib/session-overview.ts';
 import { openTab } from '../lib/terminal.ts';
 import { transcriptTail } from '../lib/transcript-tail.ts';
@@ -74,6 +74,8 @@ The session is the one started in the current folder; name it with --session
                        the hub's "Switch" asks; leave with Ctrl+Z (--plugin-dir: the cmc folder that
                        session loads, to try a checkout)
   switch <id>          for the hub: the terminal showing --session shows background session <id> instead
+  bring <session-id>   for the hub: a session open in another terminal moves to the background (its cmc
+                       runs /bg in it), to be shown in the terminal of "cmc home"
   new <folder>         start a session in the background in a project folder (with --session: the terminal
                        showing that session switches to it)
   resume <id>          continue a closed session in the background, in its folder
@@ -421,6 +423,14 @@ function switchCommand({ flags, positional }: ParsedArgs): string {
   return `Switching this terminal to ${target}; this session keeps running in the background.`;
 }
 
+/** "Bring it here" in the hub: a session open in another terminal is asked to move to the background. */
+function bringCommand({ flags, positional }: ParsedArgs): string {
+  const [target, ...rest] = positional;
+  if (target === undefined || rest.length > 0) throw new CmcError('BAD_USAGE', `"bring" takes the full id of a session open in another terminal.\n\n${USAGE}`);
+  requestBackground(candidateDataDirs(flags['data-dir']), target);
+  return `Asked ${target} to move to the background.`;
+}
+
 /** "Open in new tab" in the hub: a background session in a tab of its own, as its project. */
 function openTabCommand({ flags, positional }: ParsedArgs): string {
   const [target, ...rest] = positional;
@@ -507,6 +517,7 @@ function main(argv: readonly string[]): string {
   if (name === 'transcript') return transcript(parsed);
   if (name === 'switch') return switchCommand(parsed);
   if (name === 'open-tab') return openTabCommand(parsed);
+  if (name === 'bring') return bringCommand(parsed);
   if (name === 'new') return newCommand(parsed);
   if (name === 'folders') return foldersCommand(parsed);
   if (name === 'resume') return resumeCommand(parsed);

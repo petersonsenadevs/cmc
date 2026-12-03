@@ -35,6 +35,7 @@ import {
   REPO_LABEL,
   register,
   resetPanelState,
+  setView,
   setBrowse,
   rowText,
   sendsAtEnd,
@@ -51,6 +52,7 @@ import { addMessage, listMessages } from '../plugins/cmc/lib/queue.ts';
 import { readState, updateState } from '../plugins/cmc/lib/session-state.ts';
 import { present } from '../test-support/expect.ts';
 import { projectColor, setIdentity } from '../plugins/cmc/hooks/identity.ts';
+import { SECTION } from '../plugins/cmc/hooks/sessions-view.ts';
 
 const ROOT = resolve('plugins/cmc');
 const SESSION = '3e9b1c7a-5d2f-4a8e-b6c0-1f4d7a9e2b5c';
@@ -319,28 +321,28 @@ describe('panel: opening', () => {
 });
 
 describe('panel: header, tabs and modes', () => {
-  it("names this session's project in its own colour, as the row above the prompt does", async () => {
+  it("names this window's project in its own colour beside its state, as the row above the prompt does", async () => {
     const w = world();
     await w.start();
-    assert.ok(!nodes(await w.draw()).some((node) => node.props.key === 'project'), 'nothing before the project is known');
+    assert.deepEqual(texts(find(await w.draw(), 'project')), ['idle'], 'only the state before the project is known');
     setIdentity({ name: 'shop', color: '#FB923C', root: 'D:\\Work\\Shop' });
     try {
       const line = find(await w.draw(), 'project');
-      assert.deepEqual(texts(line), ['● shop']);
+      assert.deepEqual(texts(line), ['● shop', 'idle']);
       assert.equal(ofType(line, 'Text')[0]?.props.color, '#FB923C');
+      assert.equal(ofType(line, 'Text')[1]?.props.color, COLORS.done);
     } finally {
       setIdentity(undefined);
     }
   });
 
-  it('shows the state, three tabs with counts, and the modes with the one in force as primary', async () => {
+  it('opens on Sessions; the tabs have counts and keys; the messages view says the state and the modes', async () => {
     const w = world();
     await w.start();
     addMessage(w.dir, { text: 'one' });
-    const tree = await w.draw();
-    assert.ok(texts(tree).includes('○ Agent idle · Send hands a message over now'));
+    let tree = await w.draw();
     const brand = find(tree, 'brand');
-    assert.deepEqual(texts(brand.props.children), [...MARK, PRODUCT_NAME]);
+    assert.deepEqual(texts(brand.props.children), [...MARK, PRODUCT_NAME, 'idle']);
     const author = find(brand.props.children, 'author');
     assert.equal(author.type, 'Link');
     assert.equal(author.props.label, 'by r3v3rs3', 'the text drawn; without it the terminal draws the URL');
@@ -349,18 +351,23 @@ describe('panel: header, tabs and modes', () => {
     assert.ok(ofType(brand.props.children, 'Text').slice(0, 2).every((node) => node.props.color === COLORS.accent));
     assert.equal(AUTHOR, 'by r3v3rs3');
     assert.deepEqual(
-      ['tab-messages', 'tab-sessions', 'tab-agents', 'tab-activity', 'tab-settings', 'tab-help'].map((key) => [find(tree, key).props.label, find(tree, key).props.hotkey]),
+      ['tab-sessions', 'tab-messages', 'tab-agents', 'tab-activity', 'tab-settings', 'tab-help'].map((key) => [find(tree, key).props.label, find(tree, key).props.hotkey]),
       [
-        ['Messages 1', '1'],
-        ['Sessions', '2'],
+        ['Sessions', '1'],
+        ['Messages 1', '2'],
         ['Subagents 0', '3'],
         ['Activity', '4'],
         ['Settings', '5'],
         ['Help', '6'],
       ],
     );
-    assert.equal(find(tree, 'tab-messages').props.variant, 'primary');
-    // Each view says what it is, and how the modes are set.
+    assert.equal(find(tree, 'tabs').props.flexWrap, 'wrap', 'a narrow pane wraps the tabs instead of cutting one off');
+    assert.equal(find(tree, 'tab-sessions').props.variant, 'primary');
+    assert.ok(texts(tree).includes(VIEW_HELP.sessions));
+    assert.ok(!texts(tree).includes('○ Agent idle · Send hands a message over now'), 'how messages go is said in Messages, not here');
+    await press(tree, 'tab-messages');
+    tree = await w.draw();
+    assert.ok(texts(tree).includes('○ Agent idle · Send hands a message over now'));
     assert.ok(texts(tree).includes(VIEW_HELP.messages));
     assert.ok(texts(tree).includes('Messages delivered when the turn ends · ;; holds for the agent · subagents get the whole conversation'));
     assert.ok(!keys(tree).includes('mode-sendAtEnd-true'), 'the modes live in Settings, not in every view');
@@ -453,6 +460,8 @@ describe('panel: header, tabs and modes', () => {
 });
 
 describe('panel: messages', () => {
+  beforeEach(() => setView('messages'));
+
   it('shows an empty state and the hold box', async () => {
     const w = world();
     await w.start();
@@ -744,6 +753,8 @@ describe('panel: activity and refresh', () => {
   it('redraws by itself when the queue or the state changes, and not otherwise', async () => {
     const w = world();
     await w.start();
+    // The Sessions view redraws every second, as other sessions change: the messages view only on news.
+    setView('messages');
     await w.tick();
     assert.equal(w.invalidations(), 0);
     addMessage(w.dir, { text: 'typed meanwhile' });
@@ -779,7 +790,7 @@ describe('panel: sessions', () => {
     return dir;
   }
 
-  it('lists every session in its colour, this one marked, closed ones apart; one opens to its last messages', async () => {
+  it('lists every session in its colour, grouped by what a click does; details shows its last messages', async () => {
     const w = world();
     await w.start();
     record(w.data, SESSION, join(tmpdir(), 'shop'));
@@ -795,14 +806,18 @@ describe('panel: sessions', () => {
     record(w.data, OTHER, join(tmpdir(), 'blog'), { transcriptPath: transcript });
     record(w.data, CLOSED, join(tmpdir(), 'old'), { endedAt: new Date().toISOString() });
 
-    await press(await w.draw(), 'tab-sessions');
     let tree = await w.draw();
     const shown = texts(tree);
     assert.ok(shown.includes('● shop') && shown.includes('● blog') && shown.includes('● old'), JSON.stringify(shown));
-    assert.ok(shown.includes('(this one)'));
-    assert.ok(shown.includes('idle · in its own terminal'));
-    assert.ok(shown.includes('─ Closed lately'));
-    assert.ok(shown.indexOf('● old') > shown.indexOf('─ Closed lately'), 'closed ones come after');
+    assert.deepEqual(
+      shown.filter((text) => text.startsWith('─ ')),
+      [SECTION.here, SECTION.bring, SECTION.resume],
+      'this window, then the ones in other terminals, then the closed ones',
+    );
+    assert.ok(shown.indexOf('● shop') < shown.indexOf(SECTION.bring), 'this one first');
+    assert.ok(shown.indexOf('● old') > shown.indexOf(SECTION.resume), 'closed ones last');
+    assert.ok(!keys(tree).includes(`session-go-${SESSION}`), 'this window has nothing to go to');
+    assert.ok(keys(tree).includes(`session-go-${OTHER}`) && keys(tree).includes(`session-go-${CLOSED}`));
     assert.equal(ofType(find(tree, `session-${OTHER}`), 'Text')[0]?.props.color, projectColor(join(tmpdir(), 'blog')));
 
     await press(tree, `session-pick-${OTHER}`);
@@ -828,6 +843,10 @@ describe('panel: sessions', () => {
     w.$.process.run = async (argv, init) => {
       const args = argv.slice(2);
       if (args[0] === 'sessions') return { exitCode: 0, stdout: JSON.stringify(sessions), stderr: '' };
+      if (args[0] === 'bring') {
+        commands.push(args.slice(0, 2));
+        return { exitCode: 0, stdout: 'Asked it to move to the background.', stderr: '' };
+      }
       if (args[0] === 'switch' || args[0] === 'open-tab') {
         commands.push(args.slice(0, 2));
         return { exitCode: 0, stdout: args[0] === 'switch' ? 'Switching this terminal to bbbb2222; this session keeps running in the background.' : 'blog opened in a new tab.', stderr: '' };
@@ -853,34 +872,61 @@ describe('panel: sessions', () => {
     ...fields,
   });
 
-  it('switches this terminal to a background session in one click when "cmc home" shows it, or opens it in a new tab', async () => {
-    const { w, commands } = worldWith([entry(SESSION, 'shop', { attachId: 'aaaa1111', shown: true }), entry(OTHER, 'blog', { attachId: 'bbbb2222' }), entry(CLOSED, 'api', { kind: 'interactive' })]);
+  it('in the window of "cmc home", a click on a background session shows it here; details offers a new tab', async () => {
+    const { w, commands } = worldWith([entry(SESSION, 'shop', { attachId: 'aaaa1111', shown: true }), entry(OTHER, 'blog', { attachId: 'bbbb2222' })]);
     await w.start();
-    await press(await w.draw(), 'tab-sessions');
     let tree = await w.draw();
-    assert.ok(keys(tree).includes('session-switch-bbbb2222'), 'a background session can be switched to');
-    assert.ok(!keys(tree).includes('session-switch-aaaa1111'), 'not to this one');
-    assert.ok(!keys(tree).some((key) => key.startsWith('session-switch-') && key.includes('api')), 'nor to one with its own terminal');
-    await press(tree, 'session-switch-bbbb2222');
+    assert.ok(texts(tree).includes(SECTION.switch));
+    assert.ok(!keys(tree).includes(`session-go-${SESSION}`), 'not to this one');
+    assert.ok(!texts(tree).some((text) => text.includes('cmc.ts" home')), 'no hint: this window switches already');
+    await press(tree, `session-go-${OTHER}`);
     assert.deepEqual(commands, [['switch', 'bbbb2222']]);
     assert.ok(texts(await w.draw()).includes('Switching this terminal to bbbb2222; this session keeps running in the background.'));
 
     await press(await w.draw(), `session-pick-${OTHER}`);
     tree = await w.draw();
+    await press(tree, 'session-switch-bbbb2222');
+    assert.deepEqual(commands.at(-1), ['switch', 'bbbb2222']);
     await press(tree, 'session-tab-bbbb2222');
     assert.deepEqual(commands.at(-1), ['open-tab', 'bbbb2222']);
   });
 
-  it('without "cmc home", offers the new tab and says how to switch one terminal', async () => {
-    const { w } = worldWith([entry(SESSION, 'shop', { kind: 'interactive' }), entry(OTHER, 'blog', { attachId: 'bbbb2222' })]);
+  it('in any other window, a click on a background session opens it in a new tab, and the list says how to switch one window', async () => {
+    const { w, commands } = worldWith([entry(SESSION, 'shop', { kind: 'interactive' }), entry(OTHER, 'blog', { attachId: 'bbbb2222' })]);
     await w.start();
-    await press(await w.draw(), 'tab-sessions');
-    let tree = await w.draw();
-    assert.ok(!keys(tree).some((key) => key.startsWith('session-switch-')));
-    await press(tree, `session-pick-${OTHER}`);
-    tree = await w.draw();
-    assert.ok(keys(tree).includes('session-tab-bbbb2222'));
+    const tree = await w.draw();
+    assert.ok(texts(tree).includes(SECTION.tab));
     assert.ok(texts(tree).some((text) => text.includes('/bin/cmc.ts" home')));
+    await press(tree, `session-go-${OTHER}`);
+    assert.deepEqual(commands, [['open-tab', 'bbbb2222']]);
+  });
+
+  it('brings a session open in another terminal here: asks it to move, then shows it once it is in the background', async () => {
+    const sessions = [entry(SESSION, 'shop', { attachId: 'aaaa1111', shown: true }), entry(OTHER, 'blog', { kind: 'interactive' })];
+    const { w, commands } = worldWith(sessions);
+    await w.start();
+    let tree = await w.draw();
+    assert.ok(texts(tree).includes(SECTION.bring));
+    await press(tree, `session-go-${OTHER}`);
+    assert.deepEqual(commands, [['bring', OTHER]]);
+    tree = await w.draw();
+    assert.ok(texts(tree).includes('Bringing blog here…'));
+    assert.ok(texts(tree).includes('coming here…'));
+    // It moved: Claude Code lists it in the background, under a new id in the same folder.
+    sessions[1] = entry('5c5c5c5c-0000-4000-8000-000000000000', 'blog', { attachId: 'cccc3333' });
+    await w.draw();
+    await until(() => commands.length === 2);
+    assert.deepEqual(commands.at(-1), ['switch', 'cccc3333']);
+    assert.ok(!texts(await w.draw()).includes('coming here…'));
+  });
+
+  it('a working session comes when its turn ends; details offers Bring it here too', async () => {
+    const { w, commands } = worldWith([entry(SESSION, 'shop', { attachId: 'aaaa1111', shown: true }), entry(OTHER, 'blog', { kind: 'interactive', status: 'working' })]);
+    await w.start();
+    await press(await w.draw(), `session-pick-${OTHER}`);
+    await press(await w.draw(), `session-bring-${OTHER}`);
+    assert.deepEqual(commands, [['bring', OTHER]]);
+    assert.ok(texts(await w.draw()).includes('blog comes here when its current turn ends.'));
   });
 
   it('writes to another session under its name, and says whether Claude Code delivered it', async () => {
@@ -914,7 +960,7 @@ describe('panel: sessions', () => {
     await w.start();
     await press(await w.draw(), 'tab-sessions');
     let tree = await w.draw();
-    await press(tree, `session-resume-${CLOSED}`);
+    await press(tree, `session-go-${CLOSED}`);
     assert.deepEqual(commands.at(-1), ['resume', CLOSED]);
     assert.ok(texts(await w.draw()).includes('Started it (9c8b7a6d); switching this terminal to it.'));
 

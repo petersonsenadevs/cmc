@@ -61,14 +61,14 @@ Have two projects at hand, A and B, both opened once with `claude` (so Claude Co
 | # | Do | Expect |
 |---|---|---|
 | D1 | Open `claude` in A and in B, in two terminals | Above each prompt, `● A` and `● B`, each in its own colour, then the folder; the hub's header names the project too. |
-| D2 | In A, `/cmc`, key `2` (Sessions) | Both sessions, each in its colour, "idle · in its own terminal", A marked "(this one)"; older ones under "─ Closed lately". |
-| D3 | Open B's row; write `say plum` in its box and Send | "Sent to B." in the hub; in B's terminal the message arrives and B answers. B's last messages show in A's hub a few seconds later. |
-| D4 | Close both. In a terminal: `claude --bg` in A, then in B (or + New session in a hub) | `claude agents` lists both as background sessions. |
-| D5 | In one terminal: `node <plugin>/bin/cmc.ts home` (the hub of any session shows the path) | The latest background session shows in the terminal, its row above the prompt in its colour. |
-| D6 | `/cmc`, Sessions: on the other session's row, **Switch** | The terminal shows the other session; back in Sessions, the one you left is still listed, working if it was. |
-| D7 | On a row, **Open** → **Open in new tab** | A Windows Terminal tab titled as the project, in its colour, showing that session. |
-| D8 | **+ New session** → a recent project → **Start here**; then browse to another folder → **Start a session in …** | Each starts in the background and the terminal switches to it. |
-| D9 | A closed session → **Resume** | It continues in the background, in its folder, and the terminal switches to it. |
+| D2 | In A, `/cmc` | It opens on Sessions (key `1`): A under "─ In this window", B under "─ In other terminals", each in its colour; older ones under "─ Closed lately". The tabs fit (they wrap when narrow). |
+| D3 | B's **details**; write `say plum` in its box and Send | "Sent to B." in the hub; in B's terminal the message arrives and B answers. B's last messages show in A's hub a few seconds later. |
+| D4 | In a third terminal, in A's folder: `node <plugin>/bin/cmc.ts home` (or `.\scripts\try-hub.ps1 -Folder A` from a checkout) | With no background session yet, it starts one in A and shows it, its row above the prompt in its colour. |
+| D5 | `/cmc` in it; click B under "In other terminals" | "Bringing B here…", B's row says "coming here…"; B's own terminal leaves the session (it went to the background); a few seconds later this window shows B. |
+| D6 | `/cmc`, click the session you left (now under "In the background") | The window shows it again; the one you left is listed, working if it was. |
+| D7 | On a row, **details** → **Open in new tab** | A Windows Terminal tab titled as the project, in its colour, showing that session. |
+| D8 | **+ New session** → type part of a folder name → **Find** → **Start here** | It starts in the background there and the window switches to it. |
+| D9 | Click a closed session | It continues in the background, in its folder, and the window switches to it. |
 | D10 | Ctrl+Z | Back at the shell; `claude agents` still lists every session. |
 
 Write down for each row: pass or fail, and anything that was unclear on screen.

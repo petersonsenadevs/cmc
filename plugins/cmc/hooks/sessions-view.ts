@@ -95,14 +95,43 @@ export function detailLine(session: SessionEntry, now: number): string {
 
 /** What the panel does for each button of the tab. */
 export interface SessionActions {
+  /** Opens a session's details. */
   pick(id: string): Promise<unknown>;
   back(): Promise<unknown>;
   /** Opens the folder browser for a new session. */
   browse(): Promise<unknown>;
-  /** Continues a closed session in the background. */
+  /** Continues a closed session in the background (and shows it here when this window can switch). */
   resume(id: string): Promise<unknown>;
-  /** Shows a background session in this terminal; only when this terminal runs "cmc home". */
+  /** Shows a background session in this window; only when this window runs "cmc home". */
   switchTo?: (attachId: string) => Promise<unknown>;
+  /** Opens a background session in a new terminal tab. */
+  openTab(attachId: string): Promise<unknown>;
+  /** Asks a session open in another terminal to move to the background, then shows it here. */
+  bring(id: string): Promise<unknown>;
+}
+
+/** Where a session's row leads when clicked. */
+export type SessionGo = 'here' | 'switch' | 'tab' | 'bring' | 'resume';
+
+/**
+ * What one click on a session does: the one on screen stays; a background one
+ * is shown in this window (or a new tab, when this window cannot switch); one
+ * in another terminal is brought here; a closed one continues.
+ */
+export function goOf(session: SessionEntry, own: string | null, canSwitch: boolean): SessionGo {
+  if (session.id === own) return 'here';
+  if (session.status === 'ended') return 'resume';
+  if (session.kind === 'background' && session.attachId !== undefined) return canSwitch ? 'switch' : 'tab';
+  return 'bring';
+}
+
+/** What a session's row says after its name: its state, what it holds, and when it was last active. */
+export function rowLine(session: SessionEntry, now: number): string {
+  const parts = [session.status === 'ended' ? 'closed' : session.status];
+  if (session.held > 0) parts.push(`${session.held} held`);
+  if (session.agents > 0) parts.push(`${session.agents} ${session.agents === 1 ? 'subagent' : 'subagents'}`);
+  parts.push(ago(session.endedAt ?? session.lastActiveAt, now));
+  return parts.join(' · ');
 }
 
 /** The folders sessions worked in, most recent first, each once: what "New session" offers first. */
@@ -243,49 +272,88 @@ export function drawBrowser(el: PanelElements, model: BrowserModel, actions: Bro
   });
 }
 
-/** "Switch" on a row: an open background session other than this one, when this terminal can switch. */
-function switchButton(el: PanelElements, session: SessionEntry, own: string | null, actions: SessionActions): Element[] {
-  const { switchTo } = actions;
-  const id = session.attachId;
-  if (switchTo === undefined || id === undefined || session.id === own || session.status === 'ended') return [];
-  return [el.Button({ key: `session-switch-${id}`, label: 'Switch', variant: 'primary', onPress: () => switchTo(id) })];
+/** How many closed sessions the list shows. */
+export const CLOSED_SHOWN = 5;
+
+/** What the list needs besides the sessions. */
+export interface ListState {
+  own: string | null;
+  /** This window runs "cmc home": a background session can be shown in it. */
+  canSwitch: boolean;
+  /** The session being brought here, by id, while it moves. */
+  bringing: string | null;
+  /** The command that makes a window cmc's, for the hint when this one is not. */
+  homeCommand: string;
+  now: number;
 }
 
-/** The list: open sessions, then the closed ones of the last days. */
-export function drawSessionList(el: PanelElements, sessions: readonly SessionEntry[], own: string | null, actions: SessionActions, now: number): Element {
+/** The section headers of the list: what a click does in each. */
+export const SECTION = Object.freeze({
+  here: '─ In this window',
+  switch: '─ In the background · click one to show it here',
+  tab: '─ In the background · click one to open it in a new tab',
+  bring: '─ In other terminals · click one to bring it here',
+  resume: '─ Closed lately · click one to continue it',
+});
+
+/**
+ * The list, one line a session, grouped by what a click on it does: the one
+ * in this window, background ones, ones in other terminals, closed ones.
+ */
+export function drawSessionList(el: PanelElements, sessions: readonly SessionEntry[], state: ListState, actions: SessionActions): Element {
   const { Box, Text, Button } = el;
   const start = Button({ key: 'session-new', label: '+ New session', variant: 'primary', onPress: () => actions.browse() });
   if (sessions.length === 0) return Box({ flexDirection: 'column', gap: 1, children: [start, Text({ dimColor: true, wrap: 'wrap', children: 'No sessions yet.' })] });
-  const row = (session: SessionEntry): Element =>
+
+  const press = (session: SessionEntry, go: SessionGo): Promise<unknown> => {
+    const attachId = session.attachId ?? '';
+    if (go === 'switch' && actions.switchTo !== undefined) return actions.switchTo(attachId);
+    if (go === 'tab') return actions.openTab(attachId);
+    if (go === 'bring') return actions.bring(session.id);
+    if (go === 'resume') return actions.resume(session.id);
+    return actions.pick(session.id);
+  };
+  const stateText = (session: SessionEntry) => Text({ ...(session.status === 'ended' ? { dimColor: true } : { color: STATE_COLOR[session.status] }), children: rowLine(session, state.now) });
+  const row = (session: SessionEntry, go: SessionGo): Element =>
     Box({
       key: `session-${session.id}`,
-      flexDirection: 'column',
+      flexDirection: 'row',
+      columnGap: 1,
       children: [
-        Box({
-          flexDirection: 'row',
-          columnGap: 1,
-          children: [
-            Text({ color: session.project.color, bold: true, children: `● ${session.project.name}` }),
-            Text({ ...(session.status === 'ended' ? { dimColor: true } : { color: STATE_COLOR[session.status] }), children: stateLabel(session) }),
-            session.id === own ? Text({ dimColor: true, italic: true, children: '(this one)' }) : null,
-            ...switchButton(el, session, own, actions),
-            session.status === 'ended' ? Button({ key: `session-resume-${session.id}`, label: 'Resume', onPress: () => actions.resume(session.id) }) : null,
-            Button({ key: `session-pick-${session.id}`, label: 'Open', dimColor: true, onPress: () => actions.pick(session.id) }),
-          ],
-        }),
-        Text({ dimColor: true, wrap: 'truncate-end', children: `  ${detailLine(session, now)}` }),
+        go === 'here'
+          ? Text({ color: session.project.color, bold: true, children: `● ${session.project.name}` })
+          : Button({
+              key: `session-go-${session.id}`,
+              label: session.project.name,
+              plain: true,
+              onPress: () => press(session, go),
+              children: [Text({ color: session.project.color, bold: true, children: `● ${session.project.name}` })],
+            }),
+        stateText(session),
+        session.id === state.bringing ? Text({ color: STATE_COLOR.working, italic: true, children: 'coming here…' }) : null,
+        Button({ key: `session-pick-${session.id}`, label: 'details', plain: true, dimColor: true, onPress: () => actions.pick(session.id) }),
       ],
     });
-  const open = sessions.filter((session) => session.status !== 'ended');
-  const closed = sessions.filter((session) => session.status === 'ended');
+
+  const groups: Record<SessionGo, SessionEntry[]> = { here: [], switch: [], tab: [], bring: [], resume: [] };
+  for (const session of sessions) groups[goOf(session, state.own, state.canSwitch)].push(session);
+  const section = (go: SessionGo, list: readonly SessionEntry[]): Element[] =>
+    list.length === 0 ? [] : [Box({ key: `section-${go}`, flexDirection: 'column', children: [Text({ dimColor: true, children: SECTION[go] }), ...list.map((session) => row(session, go))] })];
+  const hidden = groups.resume.length - CLOSED_SHOWN;
   return Box({
     flexDirection: 'column',
     gap: 1,
     children: [
       start,
-      ...open.map(row),
-      closed.length > 0 ? Text({ dimColor: true, children: '─ Closed lately' }) : null,
-      ...closed.map(row),
+      ...section('here', groups.here),
+      ...section('switch', groups.switch),
+      ...section('tab', groups.tab),
+      ...section('bring', groups.bring),
+      ...section('resume', groups.resume.slice(0, CLOSED_SHOWN)),
+      hidden > 0 ? Text({ dimColor: true, children: `…and ${hidden} more closed` }) : null,
+      state.canSwitch
+        ? null
+        : Text({ dimColor: true, wrap: 'wrap', children: `To switch this window between sessions, open it as cmc's: ${state.homeCommand}` }),
     ],
   });
 }

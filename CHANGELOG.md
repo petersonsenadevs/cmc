@@ -8,18 +8,25 @@ All notable changes to cmc (Claude Message Control). Versions follow [Semantic V
 - **Which project is this?** A row right above the prompt says `● <project>` in a colour of its own, the same every
   time for that folder, then the folder; the hub's header names the project too. The `projects` setting renames or
   recolours a folder.
-- **Sessions tab** (key `2`): every Claude Code session on the computer, from Claude Code's own list, each in its
-  project's colour, working or idle, in the background or in a terminal of its own, with what it holds; the ones
-  closed in the last week below. **Open** shows the title Claude Code gave it, its last messages and a box to write to
-  it.
-- **One terminal that switches:** `cmc home` shows a background session in the terminal; **Switch** in the hub shows
-  another one there while the one left keeps working in the background. **Open in new tab** puts one in a Windows
-  Terminal tab titled and coloured as its project.
-- **+ New session** (recent projects, or a folder you browse to) and **Resume** start background sessions from the hub.
-- Command line: `cmc home`, `switch`, `open-tab`, `new`, `resume`, `transcript`, `sessions --format json`.
+- **Sessions tab**, where the hub opens (key `1`): every Claude Code session on the computer, from Claude Code's own
+  list, each in its project's colour, grouped by what a click on it does: the one in this window, the background
+  ones, the ones in other terminals, and the ones closed lately. **details** shows the title Claude Code gave it, its
+  last messages and a box to write to it.
+- **One window that switches:** `cmc home` shows a background session in the terminal (with none yet, it starts one in
+  that folder); a click on another background session shows that one there while the one left keeps working in the
+  background. **Open in new tab** puts one in a Windows Terminal tab titled and coloured as its project.
+- **Bring a terminal here:** a click on a session open in another terminal moves it to the background (cmc runs
+  `/bg` in it; a working one moves when its turn ends) and shows it in the window of `cmc home`.
+- **+ New session** (recent projects, a folder found by name, or browsed to) starts a background session; a click on a
+  closed one continues it.
+- Command line: `cmc home`, `switch`, `bring`, `open-tab`, `new`, `resume`, `folders`, `transcript`,
+  `sessions --format json`.
 
 ### Changed
-- The hub's keys: Messages 1, Sessions 2, Subagents 3, Activity 4, Settings 5, Help 6.
+- The hub's keys: Sessions 1, Messages 2, Subagents 3, Activity 4, Settings 5, Help 6. It opens on Sessions, and on
+  Messages or Subagents when it opens by itself for a message held or a subagent started.
+- A shorter header: the project and its state sit beside the name; the tabs wrap instead of being cut off; how
+  messages are delivered is said in Messages and Subagents only.
 
 ## 1.1.2 — 2026-12-01
 

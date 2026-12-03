@@ -49,3 +49,17 @@ project needs; cmc subagents already cover headless work.
   shown command.
 - Sending to another session is a write into someone else's conversation: the hub always shows which session it is
   sending to, with its colour and name, and the text, before it goes.
+
+## Addendum (2026-12-03) — the hub as the author's control centre
+
+The hub is meant to grow past cmc: other plugins of the `r3v3rs3` marketplace (Senzu, Corvusmem) add their own tabs, and a
+usage tab tracks what Claude Code really consumes.
+
+- **Tabs from other plugins.** The engine lets a plugin add a noun to `$` in `engine.create`, with a types contract
+  (`types/index.d.ts`, named in `plugin.json`). cmc adds `$.cmc` (`tab({ id, title, draw })` and the session context);
+  a plugin that lists cmc under `dependencies` in its `plugin.json` calls it and its tab appears in the hub. cmc draws
+  the frame (tabs, header, footer), each plugin draws its own content. Without cmc installed, the plugin works alone.
+- **Usage.** `$.session.usage()` gives each session's cost, context and the rate-limit windows the API reports
+  (`five_hour`, …), and the transcripts carry the tokens of every turn. Logging them per turn and per day shows how much
+  each session and project spends, and whether the same tokens start to use up more of a window: a change in the limits
+  shows as a jump in "% of the window per million tokens".

@@ -8,6 +8,7 @@
 // Engine code only: no `node:` imports. Elements are built by calling them
 // (`Box({ ... })`), which is what JSX compiles to.
 import { currentIdentity } from './identity.ts';
+import { drawSessionDetail, drawSessionList, parseSessions, parseTail, type SessionActions, type SessionEntry, type SessionTail } from './sessions-view.ts';
 import { cli, currentDataDir, markPendingInBox, onSendSettled, sendHeld, type HeldEntry, type InterfaceEngine } from './interface.ts';
 
 export const PANE_ID = 'cmc';
@@ -66,9 +67,16 @@ export const HELP: readonly { title: string; lines: readonly string[] }[] = Obje
     ],
   },
   {
+    title: 'Sessions',
+    lines: [
+      'Every Claude Code session on this computer, each in its project\'s colour: working, idle, or closed lately.',
+      'The row above the prompt says which project you are typing into. Open a session to read its last messages.',
+    ],
+  },
+  {
     title: 'The hub',
     lines: [
-      '/cmc opens and closes it; Escape closes it. Keys 1 to 5 switch views. Activity lists what happened.',
+      '/cmc opens and closes it; Escape closes it. Keys 1 to 6 switch views. Activity lists what happened.',
       'From another terminal, in the same folder: the cmc command (cmc help lists it all).',
     ],
   },
@@ -222,11 +230,12 @@ export const PICKERS = Object.freeze([
   },
 ] as const);
 
-type View = 'messages' | 'agents' | 'activity' | 'settings' | 'help';
+type View = 'messages' | 'sessions' | 'agents' | 'activity' | 'settings' | 'help';
 
 /** One line on top of each view: what it is and what can be done in it. */
 export const VIEW_HELP: Readonly<Record<View, string>> = Object.freeze({
   messages: 'What you hold for the agent. Click a message for its actions; type below to hold one without ";;".',
+  sessions: 'Every Claude Code session on this computer. Open one to see what it is on.',
   agents: 'Subagents work apart, in their own worktree. Click one to see the conversation and write to it.',
   activity: 'What happened, newest first.',
   settings: 'How cmc behaves. Each change applies at once and is kept for next time.',
@@ -267,6 +276,8 @@ const ui = {
   view: 'messages' as View,
   /** The selected message or subagent, by id. */
   selected: null as string | null,
+  /** The session opened in the Sessions tab, by id. */
+  session: null as string | null,
   /** The message being edited in its row, by id. */
   editing: null as string | null,
   /** What is typed in the hold box. */
@@ -287,6 +298,9 @@ export function noteActivity(text: string, isError = false, now: Date = new Date
 export function resetPanelState(): void {
   ui.view = 'messages';
   ui.selected = null;
+  ui.session = null;
+  lastSessions = { at: 0, list: [] };
+  lastTail = { at: 0, id: '', tail: { title: null, lines: [] } };
   ui.editing = null;
   ui.draft = '';
   ui.activity = [];
@@ -484,6 +498,59 @@ async function agentsOf($: InterfaceEngine): Promise<AgentEntry[]> {
   return lastAgents;
 }
 
+/** How long a read of the sessions, or of one session's last messages, is drawn again before it is read anew. */
+const SESSIONS_FRESH_MS = 4000;
+let lastSessions: { at: number; list: SessionEntry[] } = { at: 0, list: [] };
+let lastTail: { at: number; id: string; tail: SessionTail } = { at: 0, id: '', tail: { title: null, lines: [] } };
+
+/**
+ * Every session on the machine. Asking Claude Code for its list takes a
+ * quarter of a second, so a read is drawn again for a few seconds; an aborted
+ * or failed read keeps the last list.
+ */
+async function sessionsOf($: InterfaceEngine): Promise<SessionEntry[]> {
+  if (Date.now() - lastSessions.at < SESSIONS_FRESH_MS) return lastSessions.list;
+  try {
+    const run = await cli($, ['sessions', '--format', 'json']);
+    if (run.exitCode === 0) lastSessions = { at: Date.now(), list: parseSessions(run.stdout) };
+  } catch {
+    // Aborted by a redraw, or failed: the last list stands.
+  }
+  return lastSessions.list;
+}
+
+/** The last messages of one session, read again after a few seconds. */
+async function tailOf($: InterfaceEngine, id: string): Promise<SessionTail> {
+  if (lastTail.id === id && Date.now() - lastTail.at < SESSIONS_FRESH_MS) return lastTail.tail;
+  try {
+    const run = await cli($, ['transcript', id, '--format', 'json']);
+    if (run.exitCode === 0) lastTail = { at: Date.now(), id, tail: parseTail(run.stdout) };
+  } catch {
+    // As for the list: what was read last stands.
+  }
+  return lastTail.id === id ? lastTail.tail : { title: null, lines: [] };
+}
+
+/** The Sessions tab: the list, or the session opened from it. */
+async function drawSessionsView(el: PanelElements, $: PanelEngine): Promise<Element> {
+  const sessions = await sessionsOf($);
+  const own = await $.session.id();
+  const actions: SessionActions = {
+    pick: (id) => act($, () => {
+      ui.session = id;
+      return Promise.resolve(null);
+    }),
+    back: () => act($, () => {
+      ui.session = null;
+      return Promise.resolve(null);
+    }),
+  };
+  const now = Date.now();
+  const picked = ui.session === null ? undefined : sessions.find((session) => session.id === ui.session);
+  if (picked === undefined) return drawSessionList(el, sessions, own, actions, now);
+  return drawSessionDetail(el, picked, await tailOf($, picked.id), own, actions, [], now);
+}
+
 /** Whether the hub is open now. */
 async function isOpen($: PanelEngine): Promise<boolean> {
   try {
@@ -556,7 +623,8 @@ export async function startPanel($: PanelEngine): Promise<void> {
     }
     lastCounts = nowCounts;
     // A working subagent's clock moves every second, so a pane showing one redraws anyway.
-    if (now !== last || ui.view === 'agents') {
+    // The Sessions tab follows the other sessions too, which nothing here tells of: it redraws (its reads are kept a few seconds).
+    if (now !== last || ui.view === 'agents' || ui.view === 'sessions') {
       last = now;
       $.ui.invalidate('ui.render');
     }
@@ -728,7 +796,14 @@ function drawHeader(el: PanelElements, $: PanelEngine, working: boolean, atEnd: 
       Box({
         flexDirection: 'row',
         columnGap: 1,
-        children: [tab('messages', `Messages ${held}`, '1'), tab('agents', `Subagents ${agents.length}${live > 0 ? ` (${live} working)` : ''}`, '2'), tab('activity', 'Activity', '3'), tab('settings', 'Settings', '4'), tab('help', 'Help', '5')],
+        children: [
+          tab('messages', `Messages ${held}`, '1'),
+          tab('sessions', 'Sessions', '2'),
+          tab('agents', `Subagents ${agents.length}${live > 0 ? ` (${live} working)` : ''}`, '3'),
+          tab('activity', 'Activity', '4'),
+          tab('settings', 'Settings', '5'),
+          tab('help', 'Help', '6'),
+        ],
       }),
     ],
   });
@@ -1045,6 +1120,8 @@ export async function drawPanel($: PanelEngine, e: PaneRenderEvent): Promise<Ele
   const body =
     ui.view === 'settings'
       ? drawModes(el, $, modes)
+      : ui.view === 'sessions'
+      ? await drawSessionsView(el, $)
       : ui.view === 'agents'
       ? drawAgents(el, $, agents, entries, ui.selected === null ? [] : parseConversation(await sessionFile($, `agents/${ui.selected}/conversation.jsonl`)), modes)
       : ui.view === 'help'

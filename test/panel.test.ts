@@ -49,7 +49,7 @@ import { sessionDir } from '../plugins/cmc/lib/paths.ts';
 import { addMessage, listMessages } from '../plugins/cmc/lib/queue.ts';
 import { readState, updateState } from '../plugins/cmc/lib/session-state.ts';
 import { present } from '../test-support/expect.ts';
-import { setIdentity } from '../plugins/cmc/hooks/identity.ts';
+import { projectColor, setIdentity } from '../plugins/cmc/hooks/identity.ts';
 
 const ROOT = resolve('plugins/cmc');
 const SESSION = '3e9b1c7a-5d2f-4a8e-b6c0-1f4d7a9e2b5c';
@@ -345,8 +345,15 @@ describe('panel: header, tabs and modes', () => {
     assert.ok(ofType(brand.props.children, 'Text').slice(0, 2).every((node) => node.props.color === COLORS.accent));
     assert.equal(AUTHOR, 'by r3v3rs3');
     assert.deepEqual(
-      ['tab-messages', 'tab-agents', 'tab-activity', 'tab-settings', 'tab-help'].map((key) => find(tree, key).props.label),
-      ['Messages 1', 'Subagents 0', 'Activity', 'Settings', 'Help'],
+      ['tab-messages', 'tab-sessions', 'tab-agents', 'tab-activity', 'tab-settings', 'tab-help'].map((key) => [find(tree, key).props.label, find(tree, key).props.hotkey]),
+      [
+        ['Messages 1', '1'],
+        ['Sessions', '2'],
+        ['Subagents 0', '3'],
+        ['Activity', '4'],
+        ['Settings', '5'],
+        ['Help', '6'],
+      ],
     );
     assert.equal(find(tree, 'tab-messages').props.variant, 'primary');
     // Each view says what it is, and how the modes are set.
@@ -381,7 +388,7 @@ describe('panel: header, tabs and modes', () => {
       assert.ok(shown.includes(section.title), section.title);
       for (const line of section.lines) assert.ok(shown.includes(line), line);
     }
-    assert.deepEqual(HELP.map((section) => section.title), ['Hold a message', 'Send, edit, reorder', 'Subagents', 'Settings', 'The hub']);
+    assert.deepEqual(HELP.map((section) => section.title), ['Hold a message', 'Send, edit, reorder', 'Subagents', 'Settings', 'Sessions', 'The hub']);
     assert.ok(shown.some((line) => line.includes('-m model') && line.includes('-e effort') && line.includes('-w the whole conversation')));
   });
 
@@ -744,5 +751,62 @@ describe('panel: activity and refresh', () => {
     await w.tick();
     assert.equal(w.invalidations(), 2);
     assert.equal(readState(w.dir).turnActive, true);
+  });
+});
+
+describe('panel: sessions', () => {
+  const OTHER = '7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+  const CLOSED = '0f1e2d3c-4b5a-4968-8776-655443322110';
+  const before = process.env.CMC_CLAUDE_BIN;
+  // A Claude Code that cannot be asked: the list comes from what cmc knows, the same on every machine.
+  beforeEach(() => {
+    process.env.CMC_CLAUDE_BIN = 'cmc-no-such-claude';
+  });
+  after(() => {
+    if (before === undefined) delete process.env.CMC_CLAUDE_BIN;
+    else process.env.CMC_CLAUDE_BIN = before;
+  });
+
+  function record(data: string, id: string, cwd: string, fields: Record<string, unknown> = {}): string {
+    const dir = sessionDir(data, id);
+    const now = new Date().toISOString();
+    writeFileSync(join(dir, 'session.json'), JSON.stringify({ id, cwd, startedAt: now, lastActiveAt: now, endedAt: null, ...fields }));
+    writeFileSync(join(dir, 'alive.json'), JSON.stringify({ at: now, pid: null }));
+    return dir;
+  }
+
+  it('lists every session in its colour, this one marked, closed ones apart; one opens to its last messages', async () => {
+    const w = world();
+    await w.start();
+    record(w.data, SESSION, join(tmpdir(), 'shop'));
+    const transcript = join(w.data, 'blog.jsonl');
+    writeFileSync(
+      transcript,
+      [
+        JSON.stringify({ type: 'ai-title', aiTitle: 'Fix the blog layout' }),
+        JSON.stringify({ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: 'the sidebar overlaps' }, timestamp: '2026-12-03T10:00:00Z' }),
+        JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Fixed in layout.css.' }] }, timestamp: '2026-12-03T10:01:00Z' }),
+      ].join('\n'),
+    );
+    record(w.data, OTHER, join(tmpdir(), 'blog'), { transcriptPath: transcript });
+    record(w.data, CLOSED, join(tmpdir(), 'old'), { endedAt: new Date().toISOString() });
+
+    await press(await w.draw(), 'tab-sessions');
+    let tree = await w.draw();
+    const shown = texts(tree);
+    assert.ok(shown.includes('● shop') && shown.includes('● blog') && shown.includes('● old'), JSON.stringify(shown));
+    assert.ok(shown.includes('(this one)'));
+    assert.ok(shown.includes('idle · in its own terminal'));
+    assert.ok(shown.includes('─ Closed lately'));
+    assert.ok(shown.indexOf('● old') > shown.indexOf('─ Closed lately'), 'closed ones come after');
+    assert.equal(ofType(find(tree, `session-${OTHER}`), 'Text')[0]?.props.color, projectColor(join(tmpdir(), 'blog')));
+
+    await press(tree, `session-pick-${OTHER}`);
+    tree = await w.draw();
+    assert.ok(texts(tree).includes('Fix the blog layout'));
+    assert.ok(texts(tree).includes('the sidebar overlaps'));
+    assert.ok(texts(tree).includes('Fixed in layout.css.'));
+    await press(tree, 'session-back');
+    assert.ok(keys(await w.draw()).includes(`session-pick-${OTHER}`));
   });
 });

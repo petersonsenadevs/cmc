@@ -944,4 +944,28 @@ describe('panel: sessions', () => {
     await press(tree, 'browse-start-here');
     assert.deepEqual(commands.at(-1), ['new', join(projects, 'beta')]);
   });
+
+  it('finds a folder by name from the browser, or goes to a pasted path', async () => {
+    const projects = folder();
+    mkdirSync(join(projects, 'clients', 'acme-shop'), { recursive: true });
+    const { w, commands } = worldWith([entry(SESSION, 'shop')]);
+    await w.start();
+    await press(await w.draw(), 'tab-sessions');
+    await press(await w.draw(), 'session-new');
+    setBrowse(projects);
+    await submitInput(await w.draw(), 'browse-search', 'ACME');
+    let tree = await w.draw();
+    assert.ok(texts(tree).includes('─ Found for "ACME"'));
+    assert.ok(texts(tree).includes('acme-shop'));
+    await press(tree, 'browse-start-found-0');
+    assert.deepEqual(commands.at(-1), ['new', join(projects, 'clients', 'acme-shop')]);
+
+    await press(await w.draw(), 'session-new');
+    setBrowse(projects);
+    await submitInput(await w.draw(), 'browse-search', 'nothing-like-it');
+    assert.ok(texts(await w.draw()).some((text) => text.startsWith('No folder named like "nothing-like-it"')));
+    await submitInput(await w.draw(), 'browse-search', `"${join(projects, 'clients')}"`);
+    tree = await w.draw();
+    assert.ok(keys(tree).includes('browse-go-acme-shop'), 'a pasted path, quotes and all, is gone to');
+  });
 });

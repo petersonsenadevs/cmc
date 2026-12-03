@@ -16,6 +16,7 @@ import {
   parseSessions,
   parseTail,
   recentProjects,
+  isPath,
   type BrowserActions,
   type BrowserModel,
   type SessionActions,
@@ -296,6 +297,8 @@ const ui = {
   session: null as string | null,
   /** The folder the "New session" browser is in; null when it is closed. */
   browse: null as string | null,
+  /** The browser's last search. */
+  found: null as { query: string; found: { path: string; name: string }[] } | null,
   /** The message being edited in its row, by id. */
   editing: null as string | null,
   /** What is typed in the hold box. */
@@ -323,6 +326,7 @@ export function resetPanelState(): void {
   ui.selected = null;
   ui.session = null;
   ui.browse = null;
+  ui.found = null;
   lastSessions = { at: 0, list: [] };
   lastTail = { at: 0, id: '', tail: { title: null, lines: [] } };
   ui.editing = null;
@@ -571,6 +575,7 @@ async function drawSessionsView(el: PanelElements, $: PanelEngine): Promise<Elem
     browse: () => act($, () => {
       const root = currentIdentity()?.root;
       ui.browse = root === undefined ? '/' : (parentFolder(root) ?? root);
+      ui.found = null;
       return Promise.resolve(null);
     }),
     resume: (id) => startFromHub($, ['resume', id]),
@@ -629,7 +634,37 @@ async function browserModel($: PanelEngine, path: string, sessions: readonly Ses
       }
     }
   }
-  return { recent: recentProjects(sessions), path, folders: await foldersIn($, path), drives };
+  return { recent: recentProjects(sessions), path, folders: await foldersIn($, path), drives, search: ui.found };
+}
+
+/** Reads what `cmc folders` found. */
+function parseFound(text: string): { path: string; name: string }[] {
+  try {
+    const value: unknown = JSON.parse(text);
+    if (!Array.isArray(value)) return [];
+    return value.filter((entry): entry is { path: string; name: string } => typeof entry === 'object' && entry !== null && typeof entry.path === 'string' && typeof entry.name === 'string');
+  } catch {
+    return [];
+  }
+}
+
+/** The browser's search box: a whole path goes there; a name is looked for under the folder shown. */
+async function searchFolders($: PanelEngine, text: string): Promise<string | null> {
+  const typed = text.trim().replace(/^["']|["']$/g, '');
+  if (typed === '' || ui.browse === null) return null;
+  if (isPath(typed)) {
+    try {
+      await $.fs.list(typed);
+    } catch {
+      return `There is no folder ${typed}.`;
+    }
+    ui.browse = typed;
+    ui.found = null;
+    return null;
+  }
+  const run = await cli($, ['folders', ui.browse, typed]);
+  ui.found = { query: typed, found: run.exitCode === 0 ? parseFound(run.stdout) : [] };
+  return null;
 }
 
 function browserActions($: PanelEngine): BrowserActions {
@@ -640,9 +675,11 @@ function browserActions($: PanelEngine): BrowserActions {
     }),
     go: (path) => act($, () => {
       ui.browse = path;
+      ui.found = null;
       return Promise.resolve(null);
     }),
     start: (path) => startFromHub($, ['new', path]),
+    search: (text) => act($, () => searchFolders($, text)),
   };
 }
 

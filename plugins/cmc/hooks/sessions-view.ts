@@ -146,12 +146,21 @@ export interface BrowserModel {
   path: string;
   folders: string[];
   drives: string[];
+  /** The last search: what was typed and the folders found; null before any. */
+  search: { query: string; found: { path: string; name: string }[] } | null;
 }
 
 export interface BrowserActions {
   back(): Promise<unknown>;
   go(path: string): Promise<unknown>;
   start(path: string): Promise<unknown>;
+  /** A folder name to look for under the folder shown, or a whole path to go to. */
+  search(text: string): Promise<unknown>;
+}
+
+/** Whether what was typed in the search box is a whole path (to go to) rather than a name (to look for). */
+export function isPath(text: string): boolean {
+  return /^[A-Za-z]:[\\/]?/.test(text.trim()) || text.trim().startsWith('/') || text.trim().startsWith('~');
 }
 
 /** How many folders of one folder are listed. */
@@ -159,8 +168,9 @@ export const FOLDERS_SHOWN = 40;
 
 /** "New session": recent projects first, then a folder to browse to. */
 export function drawBrowser(el: PanelElements, model: BrowserModel, actions: BrowserActions): Element {
-  const { Box, Text, Button } = el;
+  const { Box, Text, Button, Input } = el;
   const up = parentFolder(model.path);
+  const found = model.search;
   return Box({
     flexDirection: 'column',
     gap: 1,
@@ -170,6 +180,22 @@ export function drawBrowser(el: PanelElements, model: BrowserModel, actions: Bro
         columnGap: 1,
         children: [Button({ key: 'browse-back', label: '← Sessions', dimColor: true, onPress: () => actions.back() }), Text({ bold: true, children: 'New session' })],
       }),
+      Input({ key: 'browse-search', placeholder: `Find a folder by name (under ${model.path}), or paste a path`, submitLabel: 'Find', onSubmit: (text) => actions.search(text) }),
+      found === null ? null : Text({ dimColor: true, children: `─ Found for "${found.query}"` }),
+      found !== null && found.found.length === 0 ? Text({ dimColor: true, wrap: 'wrap', children: `No folder named like "${found.query}" under ${model.path}. Go up a folder or a drive and find again.` }) : null,
+      ...(found?.found ?? []).map((folder, index) =>
+        Box({
+          key: `browse-found-${index}`,
+          flexDirection: 'row',
+          columnGap: 1,
+          children: [
+            Text({ bold: true, children: folder.name }),
+            Text({ dimColor: true, wrap: 'truncate-end', children: folder.path }),
+            Button({ key: `browse-start-found-${index}`, label: 'Start here', variant: 'primary', onPress: () => actions.start(folder.path) }),
+            Button({ key: `browse-open-found-${index}`, label: 'Go', dimColor: true, onPress: () => actions.go(folder.path) }),
+          ],
+        }),
+      ),
       model.recent.length === 0 ? null : Text({ dimColor: true, children: '─ Recent projects' }),
       ...model.recent.map((project, index) =>
         Box({

@@ -12,7 +12,9 @@ import { describeError, logEvent } from '../lib/log.ts';
 import { resolveDataDir, sessionDir } from '../lib/paths.ts';
 import { listAgents } from '../lib/agents-registry.ts';
 import { saveMedia } from '../lib/media.ts';
+import { fileURLToPath } from 'node:url';
 import { projectName } from '../hooks/identity.ts';
+import { findFolders } from '../lib/folder-search.ts';
 import { requestSwitch, runLauncher, startBackground } from '../lib/launcher.ts';
 import { liveSessions, sessionsOverview } from '../lib/session-overview.ts';
 import { openTab } from '../lib/terminal.ts';
@@ -73,6 +75,8 @@ The session is the one started in the current folder; name it with --session
   new <folder>         start a session in the background in a project folder (with --session: the terminal
                        showing that session switches to it)
   resume <id>          continue a closed session in the background, in its folder
+  folders <under> <name>
+                       folders under <under> whose name holds <name>, nearest first (JSON), for the hub
   open-tab <id>        open background session <id> in a new Windows Terminal tab, titled and coloured as
                        its project
   transcript <id> [--format json]
@@ -441,13 +445,32 @@ function startedText(flags: Flags, id: string, what: string): string {
   return `${what} (${id}), in the background: Sessions lists it, to switch to or open in a new tab.`;
 }
 
+/**
+ * The command that starts a session in the background. A cmc loaded from a
+ * folder (`claude --plugin-dir`, its data folder is "cmc-inline") passes that
+ * folder on, so the new session has the same cmc and its hub.
+ */
+function backgroundClaude(flags: Flags): string[] {
+  const claude = [process.env.CMC_CLAUDE_BIN || 'claude'];
+  const dataDir = flags['data-dir'];
+  if (dataDir !== undefined && basename(resolveDataDir(dataDir)) === 'cmc-inline') claude.push('--plugin-dir', dirname(dirname(fileURLToPath(import.meta.url))));
+  return claude;
+}
+
 /** "New session here" in the hub: a background session in a project folder. */
 function newCommand({ flags, positional }: ParsedArgs): string {
   const folder = positional.join(' ');
   if (folder === '' || !existsSync(folder)) throw new CmcError('BAD_USAGE', `"new" takes a folder that exists.\n\n${USAGE}`);
   const name = projectName(folder);
-  const id = startBackground({ claude: [process.env.CMC_CLAUDE_BIN || 'claude'], cwd: folder, name });
+  const id = startBackground({ claude: backgroundClaude(flags), cwd: folder, name });
   return startedText(flags, id, `Started ${name}`);
+}
+
+/** The search of the hub's "New session" browser: folders named like the query, under a folder. */
+function foldersCommand({ flags, positional }: ParsedArgs): string {
+  const [under, ...words] = positional;
+  if (under === undefined || words.length === 0) throw new CmcError('BAD_USAGE', `"folders" takes a folder to search under and what to look for.\n\n${USAGE}`);
+  return JSON.stringify(findFolders(under, words.join(' ')));
 }
 
 /** "Resume" in the hub: a closed session continues in the background, in its folder. */
@@ -458,7 +481,7 @@ function resumeCommand({ flags, positional }: ParsedArgs): string {
   const [record] = matches;
   if (matches.length !== 1 || record === undefined) throw new CmcError('NO_SESSION', `cmc knows no single session "${wanted}".`);
   const name = projectName(record.cwd);
-  const id = startBackground({ claude: [process.env.CMC_CLAUDE_BIN || 'claude'], cwd: record.cwd, name, resume: record.id });
+  const id = startBackground({ claude: backgroundClaude(flags), cwd: record.cwd, name, resume: record.id });
   return startedText(flags, id, `Resumed ${name}`);
 }
 
@@ -482,6 +505,7 @@ function main(argv: readonly string[]): string {
   if (name === 'switch') return switchCommand(parsed);
   if (name === 'open-tab') return openTabCommand(parsed);
   if (name === 'new') return newCommand(parsed);
+  if (name === 'folders') return foldersCommand(parsed);
   if (name === 'resume') return resumeCommand(parsed);
   if (name === 'config') return configCommand(parsed);
   if (name === 'dispatch') return dispatchCommand(parsed);

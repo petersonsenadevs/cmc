@@ -12,7 +12,9 @@ import { describeError, logEvent } from '../lib/log.ts';
 import { resolveDataDir, sessionDir } from '../lib/paths.ts';
 import { listAgents } from '../lib/agents-registry.ts';
 import { saveMedia } from '../lib/media.ts';
+import { requestSwitch, runLauncher } from '../lib/launcher.ts';
 import { liveSessions, sessionsOverview } from '../lib/session-overview.ts';
+import { openTab } from '../lib/terminal.ts';
 import { transcriptTail } from '../lib/transcript-tail.ts';
 import { addMessage, listMessages } from '../lib/queue.ts';
 import { updateState, readState } from '../lib/session-state.ts';
@@ -64,6 +66,11 @@ The session is the one started in the current folder; name it with --session
   sessions [--all]     show the open sessions started in this folder (--all: every session)
                        (--format json: every session on the machine, for the hub: project, state,
                        held messages, working subagents)
+  home [<id|name>]     run this terminal as cmc's: it shows one background session (the latest, or the
+                       one named) and switches to another when the hub's "Switch" asks; leave with Ctrl+Z
+  switch <id>          for the hub: the terminal showing --session shows background session <id> instead
+  open-tab <id>        open background session <id> in a new Windows Terminal tab, titled and coloured as
+                       its project
   transcript <id> [--format json]
                        the title and last messages of a session (any folder), by its id or the start of it
   config [init]        show the settings in force and where the file is (init: write a file
@@ -393,6 +400,26 @@ function queueCommand(name: string, { flags, positional }: ParsedArgs): string {
   return answer.reply;
 }
 
+/** "Switch" in the hub: the terminal that shows this session (--session) shows another background session instead. */
+function switchCommand({ flags, positional }: ParsedArgs): string {
+  const [target, ...rest] = positional;
+  if (target === undefined || rest.length > 0 || flags.session === undefined || flags['data-dir'] === undefined) {
+    throw new CmcError('BAD_USAGE', `"switch" takes the id of a background session, with --session and --data-dir.\n\n${USAGE}`);
+  }
+  requestSwitch(resolveDataDir(flags['data-dir']), flags.session, target);
+  return `Switching this terminal to ${target}; this session keeps running in the background.`;
+}
+
+/** "Open in new tab" in the hub: a background session in a tab of its own, as its project. */
+function openTabCommand({ flags, positional }: ParsedArgs): string {
+  const [target, ...rest] = positional;
+  if (target === undefined || rest.length > 0) throw new CmcError('BAD_USAGE', `"open-tab" takes the id of a background session.\n\n${USAGE}`);
+  const dataDirs = candidateDataDirs(flags['data-dir']);
+  const session = sessionsOverview(dataDirs, liveSessions()).find((one) => one.attachId === target);
+  if (session === undefined) throw new CmcError('NO_SESSION', `No background session "${target}" is open. "claude agents" lists them.`);
+  return openTab({ attachId: target, title: session.project.name, color: session.project.color, cwd: session.cwd }).text;
+}
+
 function existsConfig(path: string): boolean {
   return existsSync(path);
 }
@@ -410,6 +437,8 @@ function main(argv: readonly string[]): string {
   if (name === 'release') return releaseCommand(parsed);
   if (name === 'sessions') return sessions(parsed);
   if (name === 'transcript') return transcript(parsed);
+  if (name === 'switch') return switchCommand(parsed);
+  if (name === 'open-tab') return openTabCommand(parsed);
   if (name === 'config') return configCommand(parsed);
   if (name === 'dispatch') return dispatchCommand(parsed);
   if (name === 'agents' || name === 'log' || name === 'cancel') return agentCommand(name, parsed);
@@ -418,7 +447,28 @@ function main(argv: readonly string[]): string {
   throw new CmcError('BAD_USAGE', `Unknown command "${name}".\n\n${USAGE}`);
 }
 
-try {
+/** `cmc home`: this terminal shows one background session and switches when the hub asks (lib/launcher.ts). */
+async function home(argv: readonly string[]): Promise<number> {
+  const { flags, positional } = parseArgs(argv);
+  if (positional.length > 1) throw new CmcError('BAD_USAGE', `"home" takes at most one session id or name.\n\n${USAGE}`);
+  return runLauncher({
+    dataDirs: candidateDataDirs(flags['data-dir']),
+    claude: [process.env.CMC_CLAUDE_BIN || 'claude'],
+    live: () => liveSessions(),
+    ...(positional[0] === undefined ? {} : { wanted: positional[0] }),
+  });
+}
+
+function failed(error: unknown): void {
+  if (!(error instanceof CmcError)) logEvent(undefined, 'error', 'cmc cli failed', describeError(error));
+  process.stdout.write(`[cmc] ${error instanceof CmcError ? error.message : 'cmc failed unexpectedly; see the log.'}\n`);
+  process.exitCode = 1;
+}
+
+if (process.argv[2] === 'home') {
+  // The one command that runs until the person leaves: it hands the terminal to Claude Code.
+  home(process.argv.slice(3)).then((code) => (process.exitCode = code), failed);
+} else try {
   process.stdout.write(`${main(process.argv.slice(2))}\n`);
 } catch (error) {
   if (!(error instanceof CmcError)) logEvent(undefined, 'error', 'cmc cli failed', describeError(error));

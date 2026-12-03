@@ -17,6 +17,8 @@ export interface SessionEntry {
   kind: 'interactive' | 'background' | null;
   attachId?: string;
   name?: string;
+  /** On screen in a terminal that runs "cmc home". */
+  shown?: true;
   held: number;
   agents: number;
   lastActiveAt: string;
@@ -95,6 +97,16 @@ export function detailLine(session: SessionEntry, now: number): string {
 export interface SessionActions {
   pick(id: string): Promise<unknown>;
   back(): Promise<unknown>;
+  /** Shows a background session in this terminal; only when this terminal runs "cmc home". */
+  switchTo?: (attachId: string) => Promise<unknown>;
+}
+
+/** "Switch" on a row: an open background session other than this one, when this terminal can switch. */
+function switchButton(el: PanelElements, session: SessionEntry, own: string | null, actions: SessionActions): Element[] {
+  const { switchTo } = actions;
+  const id = session.attachId;
+  if (switchTo === undefined || id === undefined || session.id === own || session.status === 'ended') return [];
+  return [el.Button({ key: `session-switch-${id}`, label: 'Switch', variant: 'primary', onPress: () => switchTo(id) })];
 }
 
 /** The list: open sessions, then the closed ones of the last days. */
@@ -113,6 +125,7 @@ export function drawSessionList(el: PanelElements, sessions: readonly SessionEnt
             Text({ color: session.project.color, bold: true, children: `● ${session.project.name}` }),
             Text({ ...(session.status === 'ended' ? { dimColor: true } : { color: STATE_COLOR[session.status] }), children: stateLabel(session) }),
             session.id === own ? Text({ dimColor: true, italic: true, children: '(this one)' }) : null,
+            ...switchButton(el, session, own, actions),
             Button({ key: `session-pick-${session.id}`, label: 'Open', dimColor: true, onPress: () => actions.pick(session.id) }),
           ],
         }),

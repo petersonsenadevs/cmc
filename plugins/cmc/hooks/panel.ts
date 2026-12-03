@@ -546,9 +546,51 @@ async function drawSessionsView(el: PanelElements, $: PanelEngine): Promise<Elem
     }),
   };
   const now = Date.now();
+  const here = sessions.find((session) => session.id === own);
+  // This terminal runs "cmc home": each background session gets "Switch" on its row.
+  if (here?.shown === true) actions.switchTo = (id) => runCli($, ['switch', id]);
   const picked = ui.session === null ? undefined : sessions.find((session) => session.id === ui.session);
   if (picked === undefined) return drawSessionList(el, sessions, own, actions, now);
-  return drawSessionDetail(el, picked, await tailOf($, picked.id), own, actions, [], now);
+  return drawSessionDetail(el, picked, await tailOf($, picked.id), own, actions, sessionMoves(el, $, picked, here), now);
+}
+
+/** Runs a cmc command for a button and notes what it said. */
+function runCli($: PanelEngine, args: readonly string[]): Promise<void> {
+  return act($, async () => {
+    const result = await cli($, args);
+    return result.stdout.trim().replace(/^\[cmc\] /, '') || null;
+  });
+}
+
+/**
+ * What can be done to go to a session: switch this terminal to it (when this
+ * session is on screen through "cmc home"), or open it in a tab of its own.
+ * Only background sessions can be shown elsewhere; one with a terminal of its
+ * own stays there.
+ */
+function sessionMoves(el: PanelElements, $: PanelEngine, target: SessionEntry, here: SessionEntry | undefined): Element[] {
+  const { Box, Text, Button } = el;
+  if (target.id === here?.id) return [];
+  if (target.status === 'ended') return [Text({ dimColor: true, wrap: 'wrap', children: 'Closed. Resuming it from here comes next.' })];
+  const id = target.attachId;
+  if (id === undefined) {
+    return [Text({ dimColor: true, wrap: 'wrap', children: 'It runs in a terminal of its own: go there to see it. Sessions started in the background can be switched to from here.' })];
+  }
+  const run = (args: readonly string[]) => runCli($, args);
+  return [
+    Box({
+      key: 'session-moves',
+      flexDirection: 'row',
+      columnGap: 1,
+      children: [
+        here?.shown === true ? Button({ key: `session-switch-${id}`, label: 'Switch to it', variant: 'primary', onPress: () => run(['switch', id]) }) : null,
+        Button({ key: `session-tab-${id}`, label: 'Open in new tab', onPress: () => run(['open-tab', id]) }),
+      ],
+    }),
+    here?.shown === true
+      ? null
+      : Text({ dimColor: true, wrap: 'wrap', children: `To switch one terminal between sessions, run it as cmc's: node "${$.plugin.root}/bin/cmc.ts" home` }),
+  ];
 }
 
 /** Whether the hub is open now. */

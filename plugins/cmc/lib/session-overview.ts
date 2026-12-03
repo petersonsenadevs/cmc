@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { identityFor } from '../hooks/identity.ts';
 import { CONFIG_FILE } from './config.ts';
+import { liveLaunchers } from './launcher.ts';
 import { listSessions, type SessionRecord } from './sessions.ts';
 
 /** Written by each open session's hooks module (hooks/heartbeat.ts). */
@@ -51,6 +52,8 @@ export interface SessionOverview {
   attachId?: string;
   /** The name Claude Code shows for it. */
   name?: string;
+  /** On screen in a terminal that runs "cmc home": the hub can switch that terminal to another session. */
+  shown?: true;
   /** Messages held for it. */
   held: number;
   /** Its subagents still working. */
@@ -162,6 +165,7 @@ export function sessionsOverview(dataDirs: readonly string[], live: readonly Liv
     };
   };
 
+  const shown = new Set(dataDirs.flatMap((dataDir) => liveLaunchers(dataDir).map((launcher) => launcher.sessionId)));
   const open: SessionOverview[] = [];
   const openIds = new Set<string>();
   if (live !== null) {
@@ -169,6 +173,7 @@ export function sessionsOverview(dataDirs: readonly string[], live: readonly Liv
       const known = records.get(session.sessionId);
       openIds.add(session.sessionId);
       open.push({
+        ...(shown.has(session.sessionId) ? { shown: true as const } : {}),
         id: session.sessionId,
         cwd: session.cwd,
         ...describe(session.cwd, known?.dataDir, known?.record.dir),

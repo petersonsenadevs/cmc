@@ -12,6 +12,7 @@ import { describeError, logEvent } from '../lib/log.ts';
 import { resolveDataDir, sessionDir } from '../lib/paths.ts';
 import { listAgents } from '../lib/agents-registry.ts';
 import { saveMedia } from '../lib/media.ts';
+import { sessionsOverview } from '../lib/session-overview.ts';
 import { addMessage, listMessages } from '../lib/queue.ts';
 import { updateState, readState } from '../lib/session-state.ts';
 import { armAtEnd, holdReceipt, release, select, sendMessages, takeMessages } from '../lib/release.ts';
@@ -60,6 +61,8 @@ The session is the one started in the current folder; name it with --session
   tell <id> <text>     write to a subagent (--stdin: the text on standard input); it reads it
                        after its current step, or its closed session is resumed with it
   sessions [--all]     show the open sessions started in this folder (--all: every session)
+                       (--format json: every session on the machine, for the hub: project, state,
+                       held messages, working subagents)
   config [init]        show the settings in force and where the file is (init: write a file
                        with every setting at its default, to edit)
   config set <mode> <value>
@@ -349,6 +352,8 @@ function configCommand({ flags, positional }: ParsedArgs): string {
 }
 
 function sessions({ flags }: ParsedArgs): string {
+  // For the hub: every session on the machine, with its project, state and what it holds.
+  if (flags.format === 'json') return JSON.stringify(sessionsOverview(candidateDataDirs(flags['data-dir'])));
   const records = listSessions(candidateDataDirs(flags['data-dir']));
   if (flags.all) return records.length > 0 ? `Sessions known to cmc:\n${formatSessions(records)}` : 'cmc knows no sessions yet.';
   const here = openSessionsIn(records, process.cwd());

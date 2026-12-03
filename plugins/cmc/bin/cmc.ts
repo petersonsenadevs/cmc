@@ -12,7 +12,8 @@ import { describeError, logEvent } from '../lib/log.ts';
 import { resolveDataDir, sessionDir } from '../lib/paths.ts';
 import { listAgents } from '../lib/agents-registry.ts';
 import { saveMedia } from '../lib/media.ts';
-import { requestSwitch, runLauncher } from '../lib/launcher.ts';
+import { projectName } from '../hooks/identity.ts';
+import { requestSwitch, runLauncher, startBackground } from '../lib/launcher.ts';
 import { liveSessions, sessionsOverview } from '../lib/session-overview.ts';
 import { openTab } from '../lib/terminal.ts';
 import { transcriptTail } from '../lib/transcript-tail.ts';
@@ -69,6 +70,9 @@ The session is the one started in the current folder; name it with --session
   home [<id|name>]     run this terminal as cmc's: it shows one background session (the latest, or the
                        one named) and switches to another when the hub's "Switch" asks; leave with Ctrl+Z
   switch <id>          for the hub: the terminal showing --session shows background session <id> instead
+  new <folder>         start a session in the background in a project folder (with --session: the terminal
+                       showing that session switches to it)
+  resume <id>          continue a closed session in the background, in its folder
   open-tab <id>        open background session <id> in a new Windows Terminal tab, titled and coloured as
                        its project
   transcript <id> [--format json]
@@ -420,6 +424,44 @@ function openTabCommand({ flags, positional }: ParsedArgs): string {
   return openTab({ attachId: target, title: session.project.name, color: session.project.color, cwd: session.cwd }).text;
 }
 
+/**
+ * After a session is started in the background from the hub: the terminal that
+ * shows --session switches to it when it runs "cmc home"; otherwise the hub
+ * lists it, to switch to or open in a tab.
+ */
+function startedText(flags: Flags, id: string, what: string): string {
+  if (flags.session !== undefined && flags['data-dir'] !== undefined) {
+    try {
+      requestSwitch(resolveDataDir(flags['data-dir']), flags.session, id);
+      return `${what} (${id}); switching this terminal to it.`;
+    } catch {
+      // Not shown by "cmc home": it waits in the list.
+    }
+  }
+  return `${what} (${id}), in the background: Sessions lists it, to switch to or open in a new tab.`;
+}
+
+/** "New session here" in the hub: a background session in a project folder. */
+function newCommand({ flags, positional }: ParsedArgs): string {
+  const folder = positional.join(' ');
+  if (folder === '' || !existsSync(folder)) throw new CmcError('BAD_USAGE', `"new" takes a folder that exists.\n\n${USAGE}`);
+  const name = projectName(folder);
+  const id = startBackground({ claude: [process.env.CMC_CLAUDE_BIN || 'claude'], cwd: folder, name });
+  return startedText(flags, id, `Started ${name}`);
+}
+
+/** "Resume" in the hub: a closed session continues in the background, in its folder. */
+function resumeCommand({ flags, positional }: ParsedArgs): string {
+  const [wanted, ...rest] = positional;
+  if (wanted === undefined || rest.length > 0) throw new CmcError('BAD_USAGE', `"resume" takes one session id.\n\n${USAGE}`);
+  const matches = listSessions(candidateDataDirs(flags['data-dir'])).filter((record) => record.id.startsWith(wanted));
+  const [record] = matches;
+  if (matches.length !== 1 || record === undefined) throw new CmcError('NO_SESSION', `cmc knows no single session "${wanted}".`);
+  const name = projectName(record.cwd);
+  const id = startBackground({ claude: [process.env.CMC_CLAUDE_BIN || 'claude'], cwd: record.cwd, name, resume: record.id });
+  return startedText(flags, id, `Resumed ${name}`);
+}
+
 function existsConfig(path: string): boolean {
   return existsSync(path);
 }
@@ -439,6 +481,8 @@ function main(argv: readonly string[]): string {
   if (name === 'transcript') return transcript(parsed);
   if (name === 'switch') return switchCommand(parsed);
   if (name === 'open-tab') return openTabCommand(parsed);
+  if (name === 'new') return newCommand(parsed);
+  if (name === 'resume') return resumeCommand(parsed);
   if (name === 'config') return configCommand(parsed);
   if (name === 'dispatch') return dispatchCommand(parsed);
   if (name === 'agents' || name === 'log' || name === 'cancel') return agentCommand(name, parsed);

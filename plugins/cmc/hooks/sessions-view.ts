@@ -97,8 +97,124 @@ export function detailLine(session: SessionEntry, now: number): string {
 export interface SessionActions {
   pick(id: string): Promise<unknown>;
   back(): Promise<unknown>;
+  /** Opens the folder browser for a new session. */
+  browse(): Promise<unknown>;
+  /** Continues a closed session in the background. */
+  resume(id: string): Promise<unknown>;
   /** Shows a background session in this terminal; only when this terminal runs "cmc home". */
   switchTo?: (attachId: string) => Promise<unknown>;
+}
+
+/** The folders sessions worked in, most recent first, each once: what "New session" offers first. */
+export function recentProjects(sessions: readonly SessionEntry[], limit = 8): { cwd: string; name: string; color: string }[] {
+  const seen = new Set<string>();
+  const recent: { cwd: string; name: string; color: string }[] = [];
+  const byRecent = [...sessions].sort((a, b) => (b.endedAt ?? b.lastActiveAt).localeCompare(a.endedAt ?? a.lastActiveAt));
+  for (const session of byRecent) {
+    const key = session.cwd.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    recent.push({ cwd: session.cwd, name: session.project.name, color: session.project.color });
+    if (recent.length === limit) break;
+  }
+  return recent;
+}
+
+/** The folder above, or null at the top (a drive or "/"). */
+export function parentFolder(path: string): string | null {
+  const slashed = path.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (slashed === '' || /^[A-Za-z]:$/.test(slashed)) return null;
+  const cut = slashed.lastIndexOf('/');
+  if (cut < 0) return null;
+  const up = slashed.slice(0, cut);
+  const windows = /^[A-Za-z]:/.test(path);
+  if (up === '' ) return '/';
+  if (windows && /^[A-Za-z]:$/.test(up)) return `${up}\\`;
+  return windows ? up.replace(/\//g, '\\') : up;
+}
+
+/** A folder inside another, spelled the way the system spells it. */
+export function childFolder(path: string, name: string): string {
+  const windows = /^[A-Za-z]:/.test(path);
+  const separator = windows ? '\\' : '/';
+  return path.endsWith('/') || path.endsWith('\\') ? `${path}${name}` : `${path}${separator}${name}`;
+}
+
+/** What the folder browser shows. */
+export interface BrowserModel {
+  recent: { cwd: string; name: string; color: string }[];
+  path: string;
+  folders: string[];
+  drives: string[];
+}
+
+export interface BrowserActions {
+  back(): Promise<unknown>;
+  go(path: string): Promise<unknown>;
+  start(path: string): Promise<unknown>;
+}
+
+/** How many folders of one folder are listed. */
+export const FOLDERS_SHOWN = 40;
+
+/** "New session": recent projects first, then a folder to browse to. */
+export function drawBrowser(el: PanelElements, model: BrowserModel, actions: BrowserActions): Element {
+  const { Box, Text, Button } = el;
+  const up = parentFolder(model.path);
+  return Box({
+    flexDirection: 'column',
+    gap: 1,
+    children: [
+      Box({
+        flexDirection: 'row',
+        columnGap: 1,
+        children: [Button({ key: 'browse-back', label: '← Sessions', dimColor: true, onPress: () => actions.back() }), Text({ bold: true, children: 'New session' })],
+      }),
+      model.recent.length === 0 ? null : Text({ dimColor: true, children: '─ Recent projects' }),
+      ...model.recent.map((project, index) =>
+        Box({
+          key: `browse-recent-${index}`,
+          flexDirection: 'row',
+          columnGap: 1,
+          children: [
+            Text({ color: project.color, bold: true, children: `● ${project.name}` }),
+            Text({ dimColor: true, wrap: 'truncate-end', children: project.cwd }),
+            Button({ key: `browse-start-recent-${index}`, label: 'Start here', onPress: () => actions.start(project.cwd) }),
+          ],
+        }),
+      ),
+      Text({ dimColor: true, children: '─ Browse' }),
+      model.drives.length === 0
+        ? null
+        : Box({
+            key: 'browse-drives',
+            flexDirection: 'row',
+            columnGap: 1,
+            flexWrap: 'wrap',
+            children: model.drives.map((drive) => Button({ key: `browse-drive-${drive}`, label: drive, dimColor: true, onPress: () => actions.go(drive) })),
+          }),
+      Box({
+        flexDirection: 'row',
+        columnGap: 1,
+        children: [
+          up === null ? null : Button({ key: 'browse-up', label: '..', dimColor: true, onPress: () => actions.go(up) }),
+          Text({ bold: true, wrap: 'truncate-end', children: model.path }),
+        ],
+      }),
+      Box({
+        key: 'browse-folders',
+        flexDirection: 'row',
+        columnGap: 1,
+        flexWrap: 'wrap',
+        children:
+          model.folders.length === 0
+            ? [Text({ dimColor: true, children: 'No folders here.' })]
+            : model.folders.slice(0, FOLDERS_SHOWN).map((name) => Button({ key: `browse-go-${name}`, label: `${name}/`, dimColor: true, onPress: () => actions.go(childFolder(model.path, name)) })),
+      }),
+      model.folders.length > FOLDERS_SHOWN ? Text({ dimColor: true, children: `…and ${model.folders.length - FOLDERS_SHOWN} more` }) : null,
+      Button({ key: 'browse-start-here', label: `Start a session in ${model.path}`, variant: 'primary', onPress: () => actions.start(model.path) }),
+    ],
+  });
 }
 
 /** "Switch" on a row: an open background session other than this one, when this terminal can switch. */
@@ -112,7 +228,8 @@ function switchButton(el: PanelElements, session: SessionEntry, own: string | nu
 /** The list: open sessions, then the closed ones of the last days. */
 export function drawSessionList(el: PanelElements, sessions: readonly SessionEntry[], own: string | null, actions: SessionActions, now: number): Element {
   const { Box, Text, Button } = el;
-  if (sessions.length === 0) return Text({ dimColor: true, wrap: 'wrap', children: 'No sessions yet. Start Claude Code somewhere and it shows here.' });
+  const start = Button({ key: 'session-new', label: '+ New session', variant: 'primary', onPress: () => actions.browse() });
+  if (sessions.length === 0) return Box({ flexDirection: 'column', gap: 1, children: [start, Text({ dimColor: true, wrap: 'wrap', children: 'No sessions yet.' })] });
   const row = (session: SessionEntry): Element =>
     Box({
       key: `session-${session.id}`,
@@ -126,6 +243,7 @@ export function drawSessionList(el: PanelElements, sessions: readonly SessionEnt
             Text({ ...(session.status === 'ended' ? { dimColor: true } : { color: STATE_COLOR[session.status] }), children: stateLabel(session) }),
             session.id === own ? Text({ dimColor: true, italic: true, children: '(this one)' }) : null,
             ...switchButton(el, session, own, actions),
+            session.status === 'ended' ? Button({ key: `session-resume-${session.id}`, label: 'Resume', onPress: () => actions.resume(session.id) }) : null,
             Button({ key: `session-pick-${session.id}`, label: 'Open', dimColor: true, onPress: () => actions.pick(session.id) }),
           ],
         }),
@@ -138,6 +256,7 @@ export function drawSessionList(el: PanelElements, sessions: readonly SessionEnt
     flexDirection: 'column',
     gap: 1,
     children: [
+      start,
       ...open.map(row),
       closed.length > 0 ? Text({ dimColor: true, children: '─ Closed lately' }) : null,
       ...closed.map(row),

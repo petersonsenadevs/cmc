@@ -1,7 +1,7 @@
 // cmc — control panel (hooks module), driven with a stand-in engine that runs the real command line. Author: Peterson Sena (r3v3rs3).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, beforeEach, describe, it } from 'node:test';
@@ -35,6 +35,7 @@ import {
   REPO_LABEL,
   register,
   resetPanelState,
+  setBrowse,
   rowText,
   sendsAtEnd,
   shouldAutoOpen,
@@ -114,7 +115,10 @@ function world() {
         return { exitCode: run.status ?? 1, stdout: run.stdout, stderr: run.stderr };
       },
     },
-    fs: { read: async (path) => readFileSync(path, 'utf8') },
+    fs: {
+      read: async (path) => readFileSync(path, 'utf8'),
+      list: async (path) => readdirSync(path, { withFileTypes: true }).map((entry) => ({ name: entry.name, kind: entry.isDirectory() ? ('dir' as const) : ('file' as const) })),
+    },
     clock: {
       sleep: async () => undefined,
       every: (_ms, task) => {
@@ -810,6 +814,12 @@ describe('panel: sessions', () => {
     assert.ok(keys(await w.draw()).includes(`session-pick-${OTHER}`));
   });
 
+  function folder(): string {
+    const dir = mkdtempSync(join(tmpdir(), 'cmc-browse-'));
+    made.push(dir);
+    return dir;
+  }
+
   /** A world whose `cmc sessions` answers with these sessions, and that records the other cmc commands it runs. */
   function worldWith(sessions: unknown[]) {
     const w = world();
@@ -821,6 +831,10 @@ describe('panel: sessions', () => {
       if (args[0] === 'switch' || args[0] === 'open-tab') {
         commands.push(args.slice(0, 2));
         return { exitCode: 0, stdout: args[0] === 'switch' ? 'Switching this terminal to bbbb2222; this session keeps running in the background.' : 'blog opened in a new tab.', stderr: '' };
+      }
+      if (args[0] === 'new' || args[0] === 'resume') {
+        commands.push(args.slice(0, 2));
+        return { exitCode: 0, stdout: `Started it (9c8b7a6d); switching this terminal to it.`, stderr: '' };
       }
       return run(argv, init);
     };
@@ -889,5 +903,45 @@ describe('panel: sessions', () => {
     tree = await w.draw();
     await submitInput(tree, `session-write-${OTHER}`, 'hello?');
     assert.ok(texts(await w.draw()).includes('Not sent to blog: the session is gone.'));
+  });
+
+  it('starts a new session from a recent project or a folder browsed to, and resumes a closed one', async () => {
+    const projects = folder();
+    mkdirSync(join(projects, 'alpha'));
+    mkdirSync(join(projects, 'beta'));
+    mkdirSync(join(projects, '.hidden'));
+    const { w, commands } = worldWith([entry(SESSION, 'shop'), entry(CLOSED, 'old', { status: 'ended', kind: null, endedAt: new Date().toISOString() })]);
+    await w.start();
+    await press(await w.draw(), 'tab-sessions');
+    let tree = await w.draw();
+    await press(tree, `session-resume-${CLOSED}`);
+    assert.deepEqual(commands.at(-1), ['resume', CLOSED]);
+    assert.ok(texts(await w.draw()).includes('Started it (9c8b7a6d); switching this terminal to it.'));
+
+    await press(await w.draw(), 'session-new');
+    tree = await w.draw();
+    assert.ok(texts(tree).includes('─ Recent projects'));
+    await press(tree, 'browse-start-recent-0');
+    assert.equal(commands.at(-1)?.[0], 'new');
+
+    // The browser starts beside this session's project: from alpha, ".." is the folder of projects.
+    setIdentity({ name: 'alpha', color: '#14B8A6', root: join(projects, 'alpha') });
+    try {
+      await press(await w.draw(), 'session-new');
+      await press(await w.draw(), 'browse-up');
+    } finally {
+      setIdentity(undefined);
+    }
+    setBrowse(projects);
+    tree = await w.draw();
+    assert.deepEqual(
+      keys(tree).filter((key) => key.startsWith('browse-go-')),
+      ['browse-go-alpha', 'browse-go-beta'],
+      'hidden folders left out',
+    );
+    await press(tree, 'browse-go-beta');
+    tree = await w.draw();
+    await press(tree, 'browse-start-here');
+    assert.deepEqual(commands.at(-1), ['new', join(projects, 'beta')]);
   });
 });

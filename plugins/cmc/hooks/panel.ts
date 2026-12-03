@@ -8,7 +8,20 @@
 // Engine code only: no `node:` imports. Elements are built by calling them
 // (`Box({ ... })`), which is what JSX compiles to.
 import { currentIdentity } from './identity.ts';
-import { drawSessionDetail, drawSessionList, parseSessions, parseTail, type SessionActions, type SessionEntry, type SessionTail } from './sessions-view.ts';
+import {
+  drawBrowser,
+  drawSessionDetail,
+  drawSessionList,
+  parentFolder,
+  parseSessions,
+  parseTail,
+  recentProjects,
+  type BrowserActions,
+  type BrowserModel,
+  type SessionActions,
+  type SessionEntry,
+  type SessionTail,
+} from './sessions-view.ts';
 import { cli, currentDataDir, markPendingInBox, onSendSettled, sendHeld, type HeldEntry, type InterfaceEngine } from './interface.ts';
 
 export const PANE_ID = 'cmc';
@@ -139,6 +152,7 @@ export interface PaneRenderEvent {
 /** The parts of `$` the panel uses, on top of the interface's. */
 export interface PanelEngine extends InterfaceEngine {
   clock: InterfaceEngine['clock'] & { every(ms: number, task: () => Promise<void>): unknown };
+  fs: InterfaceEngine['fs'] & { list(path: string): Promise<readonly { name: string; kind: 'file' | 'dir' | 'other' }[]> };
   ui: InterfaceEngine['ui'] & {
     toast(text: string, options?: { timeoutMs?: number }): void;
     open(pane: { id: string; title?: string; closeOnEscape?: true }): Promise<{ isPlaced?: boolean }>;
@@ -278,6 +292,8 @@ const ui = {
   selected: null as string | null,
   /** The session opened in the Sessions tab, by id. */
   session: null as string | null,
+  /** The folder the "New session" browser is in; null when it is closed. */
+  browse: null as string | null,
   /** The message being edited in its row, by id. */
   editing: null as string | null,
   /** What is typed in the hold box. */
@@ -295,10 +311,16 @@ export function noteActivity(text: string, isError = false, now: Date = new Date
 }
 
 /** Starts over: for tests, and when the session starts. */
+/** Puts the "New session" browser in a folder: for tests. */
+export function setBrowse(path: string | null): void {
+  ui.browse = path;
+}
+
 export function resetPanelState(): void {
   ui.view = 'messages';
   ui.selected = null;
   ui.session = null;
+  ui.browse = null;
   lastSessions = { at: 0, list: [] };
   lastTail = { at: 0, id: '', tail: { title: null, lines: [] } };
   ui.editing = null;
@@ -544,7 +566,14 @@ async function drawSessionsView(el: PanelElements, $: PanelEngine): Promise<Elem
       ui.session = null;
       return Promise.resolve(null);
     }),
+    browse: () => act($, () => {
+      const root = currentIdentity()?.root;
+      ui.browse = root === undefined ? '/' : (parentFolder(root) ?? root);
+      return Promise.resolve(null);
+    }),
+    resume: (id) => startFromHub($, ['resume', id]),
   };
+  if (ui.browse !== null) return drawBrowser(el, await browserModel($, ui.browse, sessions), browserActions($));
   const now = Date.now();
   const here = sessions.find((session) => session.id === own);
   // This terminal runs "cmc home": each background session gets "Switch" on its row.
@@ -563,6 +592,68 @@ async function sendToSession($: PanelEngine, target: SessionEntry, text: string)
   if (text.trim() === '') return null;
   const result = await $.session.send({ to: { sessionId: target.id }, text: text.trim() });
   return result.isDelivered ? `Sent to ${target.project.name}.` : `Not sent to ${target.project.name}: ${result.reason ?? 'Claude Code did not deliver it'}.`;
+}
+
+/** Folders of the system no project lives in. */
+const SYSTEM_FOLDERS: ReadonlySet<string> = new Set(['System Volume Information', 'node_modules']);
+
+/** Drive letters tried on Windows, for the browser's drive buttons. */
+const DRIVES = ['C', 'D', 'E', 'F', 'G', 'H'];
+
+/** The folders of one folder, by name, hidden ones left out; none when it cannot be read. */
+async function foldersIn($: PanelEngine, path: string): Promise<string[]> {
+  try {
+    const entries = await $.fs.list(path);
+    return entries
+      .filter((entry) => entry.kind === 'dir' && !entry.name.startsWith('.') && !entry.name.startsWith('$') && !SYSTEM_FOLDERS.has(entry.name))
+      .map((entry) => entry.name)
+      .sort((a, b) => a.localeCompare(b));
+  } catch {
+    return [];
+  }
+}
+
+/** What the "New session" browser shows for a folder. */
+async function browserModel($: PanelEngine, path: string, sessions: readonly SessionEntry[]): Promise<BrowserModel> {
+  const windows = /^[A-Za-z]:/.test(path);
+  const drives: string[] = [];
+  if (windows) {
+    for (const letter of DRIVES) {
+      try {
+        await $.fs.list(`${letter}:\\`);
+        drives.push(`${letter}:\\`);
+      } catch {
+        // No such drive.
+      }
+    }
+  }
+  return { recent: recentProjects(sessions), path, folders: await foldersIn($, path), drives };
+}
+
+function browserActions($: PanelEngine): BrowserActions {
+  return {
+    back: () => act($, () => {
+      ui.browse = null;
+      return Promise.resolve(null);
+    }),
+    go: (path) => act($, () => {
+      ui.browse = path;
+      return Promise.resolve(null);
+    }),
+    start: (path) => startFromHub($, ['new', path]),
+  };
+}
+
+/** Starts a session in the background from the hub (new, or resumed), then shows the list with it. */
+function startFromHub($: PanelEngine, args: readonly string[]): Promise<void> {
+  return act($, async () => {
+    const result = await cli($, args);
+    ui.browse = null;
+    ui.session = null;
+    // The new session shows at the next read of the list.
+    lastSessions = { at: 0, list: lastSessions.list };
+    return result.stdout.trim().replace(/^\[cmc\] /, '') || null;
+  });
 }
 
 /** Runs a cmc command for a button and notes what it said. */

@@ -92,6 +92,52 @@ export function firstTarget(live: readonly LiveSession[], wanted: string | undef
   return [...background].sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))[0];
 }
 
+/**
+ * The environment for a session started from inside another one: without the
+ * variables that tie a process to the session it runs in, but with the
+ * person's Claude Code profile (CLAUDE_CONFIG_DIR), or the new session would
+ * belong to another profile and none of theirs would see it.
+ */
+export function cleanEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith('CLAUDE') || name === 'CLAUDE_CONFIG_DIR'));
+}
+
+/** What `claude --bg` prints before the id: "backgrounded · 2f0ded5c · name (…)". */
+const BACKGROUNDED = /backgrounded\s*·\s*([A-Za-z0-9][A-Za-z0-9._-]{0,63})\s*·/;
+
+/** The id in what `claude --bg` printed, or null. */
+export function backgroundIdFrom(output: string): string | null {
+  return output.match(BACKGROUNDED)?.[1] ?? null;
+}
+
+export interface StartRequest {
+  claude: readonly string[];
+  /** The project folder it works in. */
+  cwd: string;
+  /** The name Claude Code shows for it. */
+  name?: string;
+  /** A closed session to continue, by its full id. */
+  resume?: string;
+  env?: NodeJS.ProcessEnv;
+}
+
+/**
+ * Starts a session in the background (`claude --bg`), new or continuing a
+ * closed one, and returns the id that attaches it.
+ * @throws CmcError NOT_STARTED with what Claude Code said (an untrusted folder, say).
+ */
+export function startBackground({ claude, cwd, name, resume, env = cleanEnv(process.env) }: StartRequest): string {
+  const [command, ...prefix] = claude;
+  if (command === undefined) throw new CmcError('NO_CLAUDE', 'No Claude Code command to run.');
+  const args = [...prefix, '--bg', ...(name === undefined ? [] : ['--name', name]), ...(resume === undefined ? [] : ['--resume', resume])];
+  const run = spawnSync(command, args, { cwd, env, encoding: 'utf8', timeout: 60_000, windowsHide: true });
+  const output = `${run.stdout ?? ''}${run.stderr ?? ''}`;
+  const id = backgroundIdFrom(output);
+  if (run.status === 0 && id !== null) return id;
+  const said = output.trim().split('\n')[0] ?? '';
+  throw new CmcError('NOT_STARTED', `Claude Code did not start the session in ${cwd}${said === '' ? '.' : `: ${said}`}`);
+}
+
 /** Escape sequences that undo what a full-screen client may have left on: the other screen, mouse reporting, bracketed paste, a hidden cursor. */
 export const RESET_SCREEN = '\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[0m\x1b[?25h';
 

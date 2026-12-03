@@ -1,11 +1,11 @@
 // cmc — one terminal that switches between background sessions, from the hub. Author: Peterson Sena (r3v3rs3).
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Writable } from 'node:stream';
 import { after, describe, it } from 'node:test';
-import { firstTarget, LAUNCHERS_DIR, liveLaunchers, requestSwitch, runLauncher } from '../plugins/cmc/lib/launcher.ts';
+import { backgroundIdFrom, cleanEnv, firstTarget, LAUNCHERS_DIR, liveLaunchers, requestSwitch, runLauncher, startBackground } from '../plugins/cmc/lib/launcher.ts';
 import type { LiveSession } from '../plugins/cmc/lib/session-overview.ts';
 import { manualCommand, newTabArgs, openTab } from '../plugins/cmc/lib/terminal.ts';
 
@@ -116,5 +116,33 @@ describe('a new tab for a session', () => {
   it('elsewhere, is the command to run by hand', () => {
     assert.equal(manualCommand(request), 'claude attach bbbb2222');
     assert.deepEqual(openTab(request, 'linux'), { opened: false, text: 'Run this in a new terminal tab to see blog there: claude attach bbbb2222' });
+  });
+});
+
+describe('starting a session in the background', () => {
+  const fake = [process.execPath, resolve('test-support/fake-bg.ts')];
+
+  it('reads the id Claude Code prints', () => {
+    assert.equal(backgroundIdFrom('Starting background service…\nbackgrounded · 2f0ded5c · cmc-probe (idle — send a prompt to start)'), '2f0ded5c');
+    assert.equal(backgroundIdFrom('Workspace not trusted.'), null);
+  });
+
+  it('starts in the project folder with its name, or resumes one, in the person\'s profile but outside this session', () => {
+    const project = folder('cmc-bg-project-');
+    const log = join(folder('cmc-bg-log-'), 'log.jsonl');
+    const env = { ...cleanEnv({ ...process.env, CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'x', CLAUDE_CONFIG_DIR: 'C:\\profiles\\personal' }), FAKE_BG_LOG: log };
+    assert.equal(startBackground({ claude: fake, cwd: project, name: 'shop', env }), '9c8b7a6d');
+    assert.equal(startBackground({ claude: fake, cwd: project, name: 'shop', resume: A, env }), '9c8b7a6d');
+    const [started, resumed] = readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { cwd: string; args: string[]; claudecode: string | null; config: string | null });
+    assert.equal(realpathSync(started?.cwd ?? ''), realpathSync(project));
+    assert.deepEqual(started?.args.slice(-3), ['--bg', '--name', 'shop']);
+    assert.deepEqual(resumed?.args.slice(-5), ['--bg', '--name', 'shop', '--resume', A]);
+    assert.equal(started?.claudecode, null, 'not as a child of this session');
+    assert.equal(started?.config, 'C:\\profiles\\personal', 'in the same profile');
+  });
+
+  it('says what Claude Code said when it does not start (a folder not trusted yet)', () => {
+    const env = { ...process.env, FAKE_BG: 'untrusted' };
+    assert.throws(() => startBackground({ claude: fake, cwd: folder('cmc-bg-untrusted-'), env }), (error: Error) => /Workspace not trusted/.test(error.message));
   });
 });

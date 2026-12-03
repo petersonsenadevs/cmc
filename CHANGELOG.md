@@ -2,14 +2,6 @@
 
 All notable changes to cmc (Claude Message Control). Versions follow [Semantic Versioning](https://semver.org/).
 
-## 1.1.3 — 2026-12-03
-
-### Changed
-- The marketplace is called `cmc` now (it was `r3v3rs3`, the author's nickname, which read as an organisation): install with
-  `/plugin install cmc@cmc`. It will also hold the plugins that connect to cmc. The author stays in the manifests.
-- Moving from the old name keeps your data: uninstall `cmc@r3v3rs3` with `--keep-data`, add the marketplace again and
-  install `cmc@cmc`; the first session takes over the settings and held messages of the old install (see README).
-
 ## 1.1.2 — 2026-12-01
 
 ### Added

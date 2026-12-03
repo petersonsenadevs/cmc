@@ -146,7 +146,7 @@ let midSent = false;
 let toolCalls = 0;
 // With --plugin-dir, Claude Code names the data directory "<plugin>-inline"; installed
 // from the marketplace, "<plugin>-<marketplace>".
-const dataDir = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'plugins', 'data', options.installed ? 'cmc-r3v3rs3' : 'cmc-inline');
+const dataDir = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'plugins', 'data', options.installed ? 'cmc-cmc' : 'cmc-inline');
 
 function runCli(cli: string) {
   // Like a second terminal opened in the same folder: no session id, no data directory.

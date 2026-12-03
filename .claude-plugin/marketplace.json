@@ -1,17 +1,17 @@
 {
-  "name": "r3v3rs3",
+  "name": "cmc",
   "owner": {
     "name": "Peterson Sena (r3v3rs3)"
   },
   "metadata": {
-    "description": "Claude Code plugins by Peterson Sena (r3v3rs3)."
+    "description": "Claude Message Control (cmc) and the plugins that connect to it, by Peterson Sena (r3v3rs3)."
   },
   "plugins": [
     {
       "name": "cmc",
       "source": "./plugins/cmc",
       "description": "Claude Message Control: a hub to hold what you type while the agent works and deliver it when its turn ends, without interrupting it, and to run subagents in their own git worktree that you can talk to.",
-      "version": "1.1.2"
+      "version": "1.1.3"
     }
   ]
 }

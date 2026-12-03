@@ -1,7 +1,7 @@
 // cmc — Claude Message Control. Author: Peterson Sena (r3v3rs3).
 // Registry of the Claude Code sessions that have cmc loaded, so the command
 // line can find "the session running in this folder" from another terminal.
-import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { cpSync, existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { writeFileAtomic } from './atomic-write.ts';
@@ -78,6 +78,8 @@ export function handleSessionStart(
 ): { systemMessage: string } | null {
   const sessionId = input.session_id;
   assertSessionId(sessionId);
+  // A new data folder (the marketplace was renamed): take over the earlier install's.
+  if (!existsSync(join(dataDir, MARKER_FILE))) adoptFormerInstall(dataDir);
   const { config, warnings } = loadConfig(dataDir);
   const retentionDays = givenRetention ?? config.retentionDays;
   const dir = sessionDir(dataDir, sessionId);
@@ -111,6 +113,27 @@ export function handleSessionStart(
  * @param options `keep` is a session id never deleted.
  * @returns Ids of the sessions removed.
  */
+// The data folders of earlier installs: until 1.1.2 the marketplace was called
+// "r3v3rs3", and Claude Code names a plugin's data folder after it.
+export const FORMER_DATA_DIRS: readonly string[] = ['cmc-r3v3rs3'];
+
+/**
+ * Carries the settings and the sessions (held messages, subagents) of an
+ * earlier install over to a new data folder, the first time it is used. Copies
+ * only: the old folder is left as it was, and nothing in the new one is replaced.
+ * @returns The folder it copied from, or null.
+ */
+export function adoptFormerInstall(dataDir: string): string | null {
+  const from = FORMER_DATA_DIRS.map((name) => join(dirname(resolve(dataDir)), name)).find(
+    (dir) => dir !== resolve(dataDir) && existsSync(join(dir, MARKER_FILE)),
+  );
+  if (from === undefined) return null;
+  for (const part of [CONFIG_FILE, 'sessions']) {
+    if (existsSync(join(from, part))) cpSync(join(from, part), join(dataDir, part), { recursive: true, force: false, errorOnExist: false });
+  }
+  return from;
+}
+
 export function pruneSessions(
   dataDir: string,
   { maxAgeDays, keep, now = Date.now() }: { maxAgeDays: number; keep?: string; now?: number },

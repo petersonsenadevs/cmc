@@ -1,4 +1,4 @@
-# Test script — cmc 1.1.2
+# Test script — cmc 1.1.3
 
 Three parts: scenarios a script drives against a real headless session (A), the basics in the interactive terminal (B),
 and the cmc hub (C). B and C need a person: the agent cannot see the terminal.
@@ -38,7 +38,7 @@ Make the terminal at least 110 columns wide.
 |---|---|---|
 | C1 | `/cmc`, then `/cmc` again | The hub opens beside the chat (tab "cmc hub"), then closes. |
 | C2 | Hub closed; while the agent works, `;; hello` | The hub opens by itself, with the message in Messages, "· goes when the turn ends". |
-| C3 | Header | The violet mark, "Claude Message Control", "by r3v3rs3"; a click on "by r3v3rs3" opens github.com/petersonsenadevs. Bottom right: `v1.1.2` and **cmc**, a link to github.com/petersonsenadevs/cmc. |
+| C3 | Header | The violet mark, "Claude Message Control", "by r3v3rs3"; a click on "by r3v3rs3" opens github.com/petersonsenadevs. Bottom right: `v1.1.3` and **cmc**, a link to github.com/petersonsenadevs/cmc. |
 | C4 | Click a message | Its actions appear: Send now, To subagent, Edit, ↑, ↓, Delete. **Edit** changes it in the row and keeps its place; **↑**/**↓** reorder; **Delete** removes it. Activity says what happened. |
 | C5 | Agent idle: **Send now** on a message | The agent gets it at once; Activity: "Sent 1 message to the agent." |
 | C6 | Agent working: **Send now**, then Ctrl+Enter | The text appears in the prompt box; Ctrl+Enter sends it into the running turn; the message leaves the hub. |

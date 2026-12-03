@@ -149,6 +149,8 @@ export interface LauncherOptions {
   live: () => LiveSession[] | null;
   /** The session to show first (an attach id or a name); the latest background one when left out. */
   wanted?: string;
+  /** With no background session to show (and none named): starts one and returns its attach id, so the hub opens anyway. */
+  start?: () => string;
   out?: NodeJS.WritableStream;
 }
 
@@ -164,12 +166,13 @@ function dropClient(child: ChildProcess): void {
  * the session ends) without asking for another one.
  * @returns The exit code to end with.
  */
-export function runLauncher({ dataDirs, claude, live, wanted, out = process.stdout }: LauncherOptions): Promise<number> {
+export function runLauncher({ dataDirs, claude, live, wanted, start, out = process.stdout }: LauncherOptions): Promise<number> {
   if (dataDirs.length === 0) throw new CmcError('NO_DATA_DIR', 'cmc has no data folder yet: start Claude Code with cmc once.');
   const sessions = live();
   if (sessions === null) throw new CmcError('NO_CLAUDE', 'cmc could not ask Claude Code for its sessions ("claude agents --json"). Is Claude Code 2.1.335 or newer installed?');
-  const first = firstTarget(sessions, wanted);
-  if (first?.id === undefined) {
+  const found = firstTarget(sessions, wanted)?.id;
+  const firstId = found ?? (wanted === undefined && start !== undefined ? start() : undefined);
+  if (firstId === undefined) {
     throw new CmcError(
       'NO_SESSION',
       wanted === undefined
@@ -233,6 +236,6 @@ export function runLauncher({ dataDirs, claude, live, wanted, out = process.stdo
     for (const path of nextPaths) watchFile(path, { interval: 250 }, () => onRequest(path));
 
     process.on('SIGINT', () => undefined);
-    show(first.id as string);
+    show(firstId);
   });
 }

@@ -70,7 +70,9 @@ The session is the one started in the current folder; name it with --session
                        (--format json: every session on the machine, for the hub: project, state,
                        held messages, working subagents)
   home [<id|name>]     run this terminal as cmc's: it shows one background session (the latest, or the
-                       one named) and switches to another when the hub's "Switch" asks; leave with Ctrl+Z
+                       one named; with none, it starts one in this folder) and switches to another when
+                       the hub's "Switch" asks; leave with Ctrl+Z (--plugin-dir: the cmc folder that
+                       session loads, to try a checkout)
   switch <id>          for the hub: the terminal showing --session shows background session <id> instead
   new <folder>         start a session in the background in a project folder (with --session: the terminal
                        showing that session switches to it)
@@ -92,7 +94,7 @@ The session is the one started in the current folder; name it with --session
                        take every held message out of the queue and print it
 `;
 
-type ValueFlag = 'session' | 'data-dir' | 'format' | 'message' | 'model' | 'effort' | 'type';
+type ValueFlag = 'session' | 'data-dir' | 'format' | 'message' | 'model' | 'effort' | 'type' | 'plugin-dir';
 type BooleanFlag = 'all' | 'pack' | 'fork' | 'auto' | 'held' | 'stdin' | 'now' | 'typed';
 type Flags = Partial<Record<ValueFlag, string> & Record<BooleanFlag, boolean>>;
 
@@ -110,6 +112,7 @@ const VALUE_FLAGS: ReadonlyMap<string, ValueFlag> = new Map([
   ['--model', 'model'],
   ['--effort', 'effort'],
   ['--type', 'type'],
+  ['--plugin-dir', 'plugin-dir'],
 ]);
 const BOOLEAN_FLAGS: ReadonlyMap<string, BooleanFlag> = new Map([
   ['--all', 'all'],
@@ -519,11 +522,19 @@ function main(argv: readonly string[]): string {
 async function home(argv: readonly string[]): Promise<number> {
   const { flags, positional } = parseArgs(argv);
   if (positional.length > 1) throw new CmcError('BAD_USAGE', `"home" takes at most one session id or name.\n\n${USAGE}`);
+  const claude = process.env.CMC_CLAUDE_BIN || 'claude';
+  const pluginDir = flags['plugin-dir'];
+  const cwd = process.cwd();
   return runLauncher({
     dataDirs: candidateDataDirs(flags['data-dir']),
-    claude: [process.env.CMC_CLAUDE_BIN || 'claude'],
+    claude: [claude],
     live: () => liveSessions(),
     ...(positional[0] === undefined ? {} : { wanted: positional[0] }),
+    // Nothing in the background yet: the hub opens on a session in this folder, and starts the others.
+    start: () => {
+      process.stdout.write(`[cmc] No background session yet: starting one in ${cwd}…\n`);
+      return startBackground({ claude: pluginDir === undefined ? [claude] : [claude, '--plugin-dir', pluginDir], cwd, name: projectName(cwd) });
+    },
   });
 }
 

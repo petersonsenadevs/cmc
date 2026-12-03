@@ -106,6 +106,27 @@ describe('a launcher', () => {
     assert.throws(() => runLauncher({ dataDirs: [folder('cmc-launch-none-')], claude: ['claude'], live: () => [] }), { code: 'NO_SESSION' });
     assert.throws(() => runLauncher({ dataDirs: [folder('cmc-launch-none-')], claude: ['claude'], live: () => null }), { code: 'NO_CLAUDE' });
   });
+
+  it('with none to show, starts one and shows it, so the hub opens anyway; a session named and missing is still an error', async () => {
+    const data = folder('cmc-launch-start-');
+    const fakes = folder('cmc-launch-start-fake-');
+    process.env.FAKE_ATTACH_DIR = fakes;
+    const out = new Writable({ write: (_chunk, _encoding, done) => done() });
+    let started = 0;
+    const start = () => {
+      started += 1;
+      return 'cccc3333';
+    };
+    assert.throws(() => runLauncher({ dataDirs: [data], claude: ['claude'], live: () => [], wanted: 'nope', start }), { code: 'NO_SESSION' });
+    assert.equal(started, 0);
+
+    const finished = runLauncher({ dataDirs: [data], claude: [process.execPath, resolve('test-support/fake-attach.ts')], live: () => [], start, out });
+    assert.equal(started, 1);
+    await until(() => existsSync(join(fakes, 'shown.log')) && readFileSync(join(fakes, 'shown.log'), 'utf8').startsWith('cccc3333'), 'the started session');
+    assert.equal(liveLaunchers(data)[0]?.showing, 'cccc3333');
+    writeFileSync(join(fakes, 'leave-cccc3333'), '');
+    assert.equal(await finished, 0);
+  });
 });
 
 describe('a new tab for a session', () => {

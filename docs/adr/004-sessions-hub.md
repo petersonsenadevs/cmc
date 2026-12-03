@@ -1,6 +1,6 @@
 # ADR 004 — The hub controls every Claude Code session on the machine
 
-- **Status:** proposed (2026-12-03)
+- **Status:** accepted (2026-12-03), built in 1.2.0
 - **Author:** Peterson Sena (r3v3rs3)
 - **Builds on:** ADR 003 (the control panel)
 

@@ -7,7 +7,7 @@
 
 by [r3v3rs3](https://github.com/petersonsenadevs)
 
-[![Version](https://img.shields.io/badge/version-1.1.2-7C5CFF)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.2.0-7C5CFF)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2BB673)](LICENSE)
 [![Claude Code](https://img.shields.io/badge/Claude%20Code-%E2%89%A5%202.1.330-555)](https://code.claude.com/docs)
 [![Node.js](https://img.shields.io/badge/node-%E2%89%A5%2022.18-339933?logo=node.js&logoColor=white)](https://nodejs.org)
@@ -17,14 +17,17 @@ by [r3v3rs3](https://github.com/petersonsenadevs)
 
 A Claude Code plugin that puts you in control of the conversation with the agent: **hold** what you type while it works
 and it reaches the agent when its turn ends, without interrupting it; change, reorder or delete it before then; and hand
-tasks to **subagents** that work in parallel, in their own git worktree, and talk back to you. Everything from one panel
-beside the chat, the **cmc hub**, with the mouse or the keyboard.
+tasks to **subagents** that work in parallel, in their own git worktree, and talk back to you. And when you work on
+several projects at once, see **every Claude Code session** on your computer, each in its project's colour, write to
+any of them, and switch **one terminal** between them. Everything from one panel beside the chat, the **cmc hub**, with
+the mouse or the keyboard.
 
-Version 1.1.2 · MIT license · see [CHANGELOG.md](CHANGELOG.md).
+Version 1.2.0 · MIT license · see [CHANGELOG.md](CHANGELOG.md).
 
 ## Requirements
 
-- Claude Code 2.1.330 or newer (the hub uses Claude Code's plugin engine)
+- Claude Code 2.1.330 or newer (the hub uses Claude Code's plugin engine); 2.1.335 or newer to switch one terminal
+  between sessions (it uses Claude Code's background sessions)
 - Node.js 22.18 or newer. The plugin is written in TypeScript and Node runs the `.ts` files directly: there is no
   build step and nothing to install besides the plugin folder (no runtime npm dependencies)
 
@@ -68,7 +71,8 @@ terminal about 110 columns wide or more; below that, `/held` and the control wor
 ▄▀▀ █▀▄▀█ ▄▀▀   Claude Message Control
 ▀▄▄ █ ▀ █ ▀▄▄   by r3v3rs3
 ● Agent working · held messages go to it when its turn ends
-[ Messages 2 ] [ Subagents 1 ] [ Activity ] [ Settings ] [ Help ]
+● claud-code-message-control
+[ Messages 2 ] [ Sessions ] [ Subagents 1 ] [ Activity ] [ Settings ] [ Help ]
 
 What you hold for the agent. Click a message for its actions; type below to hold one without ";;".
 Messages delivered when the turn ends · ;; holds for the agent · subagents get the whole conversation
@@ -80,16 +84,17 @@ Messages delivered when the turn ends · ;; holds for the agent · subagents get
 ┌───────────────────────────────────────┐
 │ Type a message to hold for the agent  │ [ Hold ]
 └───────────────────────────────────────┘
-                                                                                     v1.1.2  cmc
+                                                                                     v1.2.0  cmc
 ```
 
 | View (key) | What is in it |
 |---|---|
 | **Messages** (`1`) | What you hold. A click on a message shows its actions (keys `s` send, `a` to subagent, `e` edit, `d` delete); edits happen in the row. The box at the bottom holds a message without typing `;;`. |
-| **Subagents** (`2`) | A box to start a new subagent task, and every subagent with its state, time, context, model and effort. A click opens its **conversation as a chat** — your messages on the right, its answers on the left, its steps in between — with a box to write to it, **Send result to main** and **Stop**. |
-| **Activity** (`3`) | What happened, newest first. The latest two lines also show under the other views. |
-| **Settings** (`4`) | The modes below, each with a line on what it does. A change applies at once and is kept. |
-| **Help** (`5`) | How cmc works, section by section: holding, sending, subagents and their flags, settings, the hub. |
+| **Sessions** (`2`) | Every Claude Code session on your computer, each in its project's colour: working or idle, in the background or in a terminal of its own, what it holds; the ones closed lately below. See [Several projects at once](#several-projects-at-once). |
+| **Subagents** (`3`) | A box to start a new subagent task, and every subagent with its state, time, context, model and effort. A click opens its **conversation as a chat** — your messages on the right, its answers on the left, its steps in between — with a box to write to it, **Send result to main** and **Stop**. |
+| **Activity** (`4`) | What happened, newest first. The latest two lines also show under the other views. |
+| **Settings** (`5`) | The modes below, each with a line on what it does. A change applies at once and is kept. |
+| **Help** (`6`) | How cmc works, section by section: holding, sending, subagents and their flags, settings, sessions, the hub. |
 
 Bottom right: the version, and **cmc**, a link to this repository.
 
@@ -160,6 +165,38 @@ resuming the session (`claude --resume <id>`) and compactions; sessions inactive
 - **Your setup runs in it.** Your other plugins and hooks run in the subagent too. If some of them write files into its
   worktree (notes, memory), list those paths in `dispatch.ignoreChanges` so they do not count as its work.
 
+## Several projects at once
+
+**Which project is this?** Every session draws one row right above the prompt: `● <project>` in a colour of its own,
+then its folder. The same project always gets the same colour, and the hub's header names it too, so you see where you
+are about to type. The `projects` setting renames or recolours a folder:
+
+```json
+{ "projects": { "D:\\Work\\shop": { "name": "shop", "color": "#38BDF8" } } }
+```
+
+**Sessions tab.** Every open session on your computer (Claude Code lists them: `claude agents --json`), with what cmc
+knows of each, and the ones closed in the last week. **Open** shows the title Claude Code gave the session and its last
+messages, and a box to **write to it**: the message reaches that session at once when it is idle, after its current step
+while it works.
+
+**One terminal that switches.** Instead of a terminal per project, run your projects as Claude Code **background
+sessions** and keep one terminal for all of them:
+
+```
+node ~/.claude/plugins/cache/r3v3rs3/cmc/1.2.0/bin/cmc.ts home      # or the path the hub shows you
+```
+
+`cmc home` shows the latest background session (or the one named: `cmc home shop`). In its hub, every other background
+session gets **Switch**: the terminal shows that one instead, and the one you left **keeps working in the background**.
+**Open in new tab** puts a session in a Windows Terminal tab of its own, titled and coloured as its project, for two side
+by side (elsewhere the hub shows the command). Leave with Ctrl+Z, as from `claude attach`. Sessions started with plain
+`claude` in a terminal of their own are listed too, but stay in their terminal.
+
+**+ New session** offers the folders your sessions worked in, then a browser of folders and drives: **Start here** runs a
+background session there, named after the project, and switches to it. A closed session has **Resume**. A folder Claude
+Code does not trust yet needs `claude` run there once, as Claude Code asks; the hub says so.
+
 ## From another terminal
 
 Run `cmc` in a second terminal **in the folder where the session was started**: `cmc hold <text>`, `cmc list`, `cmc edit`,
@@ -168,7 +205,7 @@ Run `cmc` in a second terminal **in the folder where the session was started**: 
 them all.
 
 Installed from the marketplace, the command is in Claude Code's plugin cache, under a folder named after the version:
-`node ~/.claude/plugins/cache/r3v3rs3/cmc/1.1.2/bin/cmc.ts list` (an alias helps, since the path changes with each
+`node ~/.claude/plugins/cache/r3v3rs3/cmc/1.2.0/bin/cmc.ts list` (an alias helps, since the path changes with each
 update). From a checkout: `node /path/to/the/checkout/plugins/cmc/bin/cmc.ts`, or `npm link` in the repository.
 
 ## Settings file

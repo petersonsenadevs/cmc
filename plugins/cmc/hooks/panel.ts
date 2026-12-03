@@ -83,7 +83,9 @@ export const HELP: readonly { title: string; lines: readonly string[] }[] = Obje
     title: 'Sessions',
     lines: [
       'Every Claude Code session on this computer, each in its project\'s colour: working, idle, or closed lately.',
-      'The row above the prompt says which project you are typing into. Open a session to read its last messages.',
+      'The row above the prompt says which project you are typing into. Open a session to read its last messages and write to it.',
+      'One terminal for all: run "cmc home" in it. Switch shows another background session there; the one you leave keeps working.',
+      '+ New session starts one in a recent project or a folder you browse to; Resume continues a closed one; Open in new tab puts one beside.',
     ],
   },
   {

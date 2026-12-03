@@ -1,4 +1,4 @@
-# Test script — cmc 1.1.2
+# Test script — cmc 1.2.0
 
 Three parts: scenarios a script drives against a real headless session (A), the basics in the interactive terminal (B),
 and the cmc hub (C). B and C need a person: the agent cannot see the terminal.
@@ -38,7 +38,7 @@ Make the terminal at least 110 columns wide.
 |---|---|---|
 | C1 | `/cmc`, then `/cmc` again | The hub opens beside the chat (tab "cmc hub"), then closes. |
 | C2 | Hub closed; while the agent works, `;; hello` | The hub opens by itself, with the message in Messages, "· goes when the turn ends". |
-| C3 | Header | The violet mark, "Claude Message Control", "by r3v3rs3"; a click on "by r3v3rs3" opens github.com/petersonsenadevs. Bottom right: `v1.1.2` and **cmc**, a link to github.com/petersonsenadevs/cmc. |
+| C3 | Header | The violet mark, "Claude Message Control", "by r3v3rs3"; a click on "by r3v3rs3" opens github.com/petersonsenadevs. Bottom right: `v1.2.0` and **cmc**, a link to github.com/petersonsenadevs/cmc. |
 | C4 | Click a message | Its actions appear: Send now, To subagent, Edit, ↑, ↓, Delete. **Edit** changes it in the row and keeps its place; **↑**/**↓** reorder; **Delete** removes it. Activity says what happened. |
 | C5 | Agent idle: **Send now** on a message | The agent gets it at once; Activity: "Sent 1 message to the agent." |
 | C6 | Agent working: **Send now**, then Ctrl+Enter | The text appears in the prompt box; Ctrl+Enter sends it into the running turn; the message leaves the hub. |
@@ -53,5 +53,22 @@ Make the terminal at least 110 columns wide.
 | C16 | `>> -m haiku -e low reply with the word plum` | One line `cmc: sent to subagent …`, the prompt box empty; in Subagents its row says "haiku · effort low" on its own line. |
 | C17 | While the agent works, paste an image (Alt+V or Ctrl+V) after `;; what is in ` and press Enter; then Send it | Held with the one-line notice; in Messages the text reads `what is in [Image #1: …/media/….png]` plus a line about Read; when it arrives the agent opens the file and describes the image. |
 | C14 | Settings: **Open the hub** → Only with /cmc; close the hub; `;; again` | The hub stays closed until `/cmc`. |
+
+## Part D — several projects, one terminal (1.2.0)
+
+Have two projects at hand, A and B, both opened once with `claude` (so Claude Code trusts them).
+
+| # | Do | Expect |
+|---|---|---|
+| D1 | Open `claude` in A and in B, in two terminals | Above each prompt, `● A` and `● B`, each in its own colour, then the folder; the hub's header names the project too. |
+| D2 | In A, `/cmc`, key `2` (Sessions) | Both sessions, each in its colour, "idle · in its own terminal", A marked "(this one)"; older ones under "─ Closed lately". |
+| D3 | Open B's row; write `say plum` in its box and Send | "Sent to B." in the hub; in B's terminal the message arrives and B answers. B's last messages show in A's hub a few seconds later. |
+| D4 | Close both. In a terminal: `claude --bg` in A, then in B (or + New session in a hub) | `claude agents` lists both as background sessions. |
+| D5 | In one terminal: `node <plugin>/bin/cmc.ts home` (the hub of any session shows the path) | The latest background session shows in the terminal, its row above the prompt in its colour. |
+| D6 | `/cmc`, Sessions: on the other session's row, **Switch** | The terminal shows the other session; back in Sessions, the one you left is still listed, working if it was. |
+| D7 | On a row, **Open** → **Open in new tab** | A Windows Terminal tab titled as the project, in its colour, showing that session. |
+| D8 | **+ New session** → a recent project → **Start here**; then browse to another folder → **Start a session in …** | Each starts in the background and the terminal switches to it. |
+| D9 | A closed session → **Resume** | It continues in the background, in its folder, and the terminal switches to it. |
+| D10 | Ctrl+Z | Back at the shell; `claude agents` still lists every session. |
 
 Write down for each row: pass or fail, and anything that was unclear on screen.

@@ -2,6 +2,25 @@
 
 All notable changes to cmc (Claude Message Control). Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.2.0 — 2026-12-03
+
+### Added
+- **Which project is this?** A row right above the prompt says `● <project>` in a colour of its own, the same every
+  time for that folder, then the folder; the hub's header names the project too. The `projects` setting renames or
+  recolours a folder.
+- **Sessions tab** (key `2`): every Claude Code session on the computer, from Claude Code's own list, each in its
+  project's colour, working or idle, in the background or in a terminal of its own, with what it holds; the ones
+  closed in the last week below. **Open** shows the title Claude Code gave it, its last messages and a box to write to
+  it.
+- **One terminal that switches:** `cmc home` shows a background session in the terminal; **Switch** in the hub shows
+  another one there while the one left keeps working in the background. **Open in new tab** puts one in a Windows
+  Terminal tab titled and coloured as its project.
+- **+ New session** (recent projects, or a folder you browse to) and **Resume** start background sessions from the hub.
+- Command line: `cmc home`, `switch`, `open-tab`, `new`, `resume`, `transcript`, `sessions --format json`.
+
+### Changed
+- The hub's keys: Messages 1, Sessions 2, Subagents 3, Activity 4, Settings 5, Help 6.
+
 ## 1.1.2 — 2026-12-01
 
 ### Added

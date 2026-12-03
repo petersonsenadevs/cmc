@@ -32,11 +32,21 @@ The hub becomes the control centre of **every** Claude Code session on the machi
    much is held, its last exchange, how long ago. Ended sessions of the last days below, to resume.
 3. **Act on another session without going to it.** Read its last messages (its transcript), send it a prompt
    (`$.session.send`, or held in its cmc queue to arrive when its turn ends, as everywhere else in cmc).
-4. **Go to it in one click.** cmc opens sessions as tabs of one Windows Terminal window (`wt -w cmc new-tab --title
-   <project> --tabColor <colour> -d <folder> claude`) and focuses a tab with `focus-tab`. On macOS and Linux the
-   terminal is configurable; where focusing is not possible, the hub shows the command.
+4. **One terminal that switches, from the hub** (revised the same day: the author wants one terminal, not one tab per
+   project, and everything from the cmc panel). Claude Code 2.1.335 runs sessions in the background natively
+   (`claude --bg`, `claude attach <id>`, `claude agents --json` lists every session, interactive and background). The
+   person's terminal runs `cmc` (a launcher) instead of `claude`: it attaches one background session. "Switch" in the
+   hub asks the launcher to show another: it drops the attach client it runs (the session keeps working in the
+   background) and attaches the other one, in the same terminal. Checked on 2026-12-03: two background sessions,
+   one attach client left after the switch, the right one.
+   **Open in new tab** is the option for two side by side: a Windows Terminal tab with the project's title and colour
+   running `claude attach <id>`; elsewhere the hub shows the command.
 5. **Open a Claude from the hub.** A folder browser in the pane (recent projects first, then drives and folders, with
-   `$.fs.list`): "Open Claude here" starts it in a new tab; an ended session can be resumed (`claude --resume <id>`).
+   `$.fs.list`): "New session here" starts a background session in that folder (`claude --bg --name <project>`) and
+   switches to it; an ended session is resumed in the background (`claude --bg --resume <id>`).
+
+Sessions started as plain `claude` in a terminal of their own are listed too, but cannot be switched to: they belong
+to their terminal. The hub says so and offers only what works for them (send, hold).
 
 Rejected: running the other sessions headless inside the hub. They could not ask for permissions, which every real
 project needs; cmc subagents already cover headless work.

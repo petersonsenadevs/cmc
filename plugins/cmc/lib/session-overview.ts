@@ -1,8 +1,12 @@
 // cmc — Claude Message Control. Author: Peterson Sena (r3v3rs3).
-// Every Claude Code session on the machine, for the hub's Sessions tab (ADR 004):
-// which project it is, whether it is working, idle, ended or silent, what it
-// holds. All sessions with cmc share one data folder, so one read sees them all.
-import { existsSync, readFileSync } from 'node:fs';
+// Every Claude Code session on the machine, for the hub's Sessions tab (ADR 004).
+// Which ones are open comes from Claude Code itself (`claude agents --json`: every
+// interactive and background session, busy or idle, and the id that attaches a
+// background one); cmc adds the project and its colour, what each one holds, and
+// the sessions that ended lately, to resume. If Claude Code cannot be asked, the
+// heartbeat each session writes (hooks/heartbeat.ts) tells open from closed.
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { identityFor } from '../hooks/identity.ts';
 import { CONFIG_FILE } from './config.ts';
@@ -12,29 +16,28 @@ import { listSessions, type SessionRecord } from './sessions.ts';
 export const HEARTBEAT_FILE = 'alive.json';
 /** How often an open session writes it. */
 export const HEARTBEAT_MS = 30_000;
-/** A session silent for longer is no longer counted as open. */
+/** Without Claude Code's list: a session silent for longer is no longer counted as open. */
 export const ALIVE_WITHIN_MS = 3 * HEARTBEAT_MS;
 /** Ended sessions are listed from the last days only, and not more than this many. */
 export const ENDED_DAYS = 7;
 export const ENDED_LIMIT = 20;
-/** Silent for longer, a session was closed with its window: it is listed with the ended ones. */
-export const SILENT_FOR_MS = 12 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/**
- * `working`: open, a turn is running. `idle`: open, waiting for the person.
- * `ended`: closed the normal way. `silent`: never said it ended, but has not
- * been heard from for a while (closed with the window, crashed, or a cmc too
- * old to send a heartbeat); after SILENT_FOR_MS it counts as ended.
- */
-export type SessionStatus = 'working' | 'idle' | 'ended' | 'silent';
+/** `working`: open, a turn is running. `idle`: open, waiting. `ended`: closed; resumable. */
+export type SessionStatus = 'working' | 'idle' | 'ended';
 
-/** What a session wrote in its tab when cmc opened it (hooks/heartbeat.ts reads CMC_TAB). */
-export interface SessionTab {
-  /** The Windows Terminal window cmc opens sessions in. */
-  window: string;
-  /** When cmc opened the tab: the order of the tabs. */
-  openedAt: string;
+/** One entry of `claude agents --json`, as far as cmc reads it. */
+export interface LiveSession {
+  sessionId: string;
+  cwd: string;
+  kind: 'interactive' | 'background';
+  /** Background sessions only: the short id `claude attach` takes. */
+  id?: string;
+  name?: string;
+  pid?: number;
+  /** When it started, in milliseconds. */
+  startedAt?: number;
+  busy: boolean;
 }
 
 export interface SessionOverview {
@@ -42,17 +45,19 @@ export interface SessionOverview {
   cwd: string;
   project: { name: string; color: string };
   status: SessionStatus;
+  /** How it runs, while open: in a terminal of its own, or in the background (switchable). */
+  kind: 'interactive' | 'background' | null;
+  /** The id `claude attach` takes: background sessions only. */
+  attachId?: string;
+  /** The name Claude Code shows for it. */
+  name?: string;
   /** Messages held for it. */
   held: number;
   /** Its subagents still working. */
   agents: number;
-  startedAt: string;
   lastActiveAt: string;
   endedAt: string | null;
-  /** The last heartbeat, when there was one. */
-  heardAt: string | null;
   transcriptPath?: string;
-  tab?: SessionTab;
 }
 
 function readJson(path: string): unknown {
@@ -84,63 +89,121 @@ function settingsText(dataDir: string): string | null {
   }
 }
 
-/** How a session reads now, from its folder. */
-export function statusOf(record: SessionRecord, heard: string | null, turnActive: boolean, now: number): SessionStatus {
-  if (record.endedAt) return 'ended';
-  // Just started, before its first heartbeat lands, counts as heard.
-  const last = Math.max(heard === null ? 0 : Date.parse(heard), Date.parse(record.lastActiveAt) || 0);
-  if (now - last > SILENT_FOR_MS) return 'ended';
-  if (now - last > ALIVE_WITHIN_MS) return 'silent';
-  return turnActive ? 'working' : 'idle';
+/** The sessions in the text of `claude agents --json`; null when it is not that list. */
+export function parseLiveSessions(text: string): LiveSession[] | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parsed)) return null;
+  const sessions: LiveSession[] = [];
+  for (const entry of parsed) {
+    const sessionId = field(entry, 'sessionId');
+    const cwd = field(entry, 'cwd');
+    const kind = field(entry, 'kind');
+    if (typeof sessionId !== 'string' || typeof cwd !== 'string') continue;
+    const id = field(entry, 'id');
+    const name = field(entry, 'name');
+    const pid = field(entry, 'pid');
+    const startedAt = field(entry, 'startedAt');
+    // Interactive sessions say "status", background ones "state": busy, or anything else.
+    const activity = field(entry, 'status') ?? field(entry, 'state');
+    sessions.push({
+      sessionId,
+      cwd,
+      kind: kind === 'background' ? 'background' : 'interactive',
+      ...(typeof id === 'string' && kind === 'background' ? { id } : {}),
+      ...(typeof name === 'string' ? { name } : {}),
+      ...(typeof pid === 'number' ? { pid } : {}),
+      ...(typeof startedAt === 'number' ? { startedAt } : {}),
+      busy: activity === 'busy' || activity === 'running' || activity === 'working',
+    });
+  }
+  return sessions;
 }
 
-/** One session, as the hub lists it. */
-export function overviewOf(record: SessionRecord, dataDir: string, now: number = Date.now(), settings: string | null = settingsText(dataDir)): SessionOverview {
-  const folder = record.dir;
-  const heartbeat = readJson(join(folder, HEARTBEAT_FILE));
-  const heard = typeof field(heartbeat, 'at') === 'string' ? String(field(heartbeat, 'at')) : null;
-  const tab = field(heartbeat, 'tab');
-  const window = field(tab, 'window');
-  const openedAt = field(tab, 'openedAt');
-  const turnActive = field(readJson(join(folder, 'state.json')), 'turnActive') === true;
-  const active = field(readJson(join(folder, 'agents', 'active.json')), 'active');
-  const { name, color } = identityFor(record.cwd, settings);
-  return {
-    id: record.id,
-    cwd: record.cwd,
-    project: { name, color },
-    status: statusOf(record, heard, turnActive, now),
-    held: lines(join(folder, 'queue.jsonl')),
-    agents: typeof active === 'number' && active > 0 ? Math.floor(active) : 0,
-    startedAt: record.startedAt,
-    lastActiveAt: record.lastActiveAt,
-    endedAt: record.endedAt,
-    heardAt: heard,
-    ...(record.transcriptPath ? { transcriptPath: record.transcriptPath } : {}),
-    ...(typeof window === 'string' && typeof openedAt === 'string' ? { tab: { window, openedAt } } : {}),
-  };
+/** Every open session, as Claude Code lists it; null when it cannot be asked (an older version, no `claude`). */
+export function liveSessions(claude: readonly string[] = [process.env.CMC_CLAUDE_BIN || 'claude']): LiveSession[] | null {
+  const [command, ...args] = claude;
+  if (command === undefined) return null;
+  const run = spawnSync(command, [...args, 'agents', '--json'], { encoding: 'utf8', timeout: 10_000, windowsHide: true });
+  return run.status === 0 ? parseLiveSessions(run.stdout) : null;
 }
 
-const ORDER: Record<SessionStatus, number> = { working: 0, idle: 1, silent: 2, ended: 3 };
+/** Without Claude Code's list: open while its heartbeat (or its last activity) is recent. */
+function heardLately(record: SessionRecord, now: number): boolean {
+  const at = field(readJson(join(record.dir, HEARTBEAT_FILE)), 'at');
+  const last = Math.max(typeof at === 'string' ? Date.parse(at) || 0 : 0, Date.parse(record.lastActiveAt) || 0);
+  return now - last <= ALIVE_WITHIN_MS;
+}
+
+const ORDER: Record<SessionStatus, number> = { working: 0, idle: 1, ended: 2 };
 
 /**
- * Every session of the data folders: open ones first (working, then idle,
- * then silent), each group most recently active first; ended ones from the
- * last days only, up to a limit.
+ * Every session: open ones first (working, then idle), each group most
+ * recently active first; ended ones from the last days only, up to a limit.
+ * @param live Claude Code's list of open sessions; null to go by heartbeats.
  */
-export function sessionsOverview(dataDirs: readonly string[], now: number = Date.now()): SessionOverview[] {
-  const all = dataDirs.flatMap((dataDir) => {
-    const settings = settingsText(dataDir);
-    return listSessions([dataDir]).map((record) => overviewOf(record, dataDir, now, settings));
-  });
-  const sorted = all.sort((a, b) => ORDER[a.status] - ORDER[b.status] || b.lastActiveAt.localeCompare(a.lastActiveAt));
-  const recent = (session: SessionOverview) => now - Date.parse(session.endedAt ?? session.lastActiveAt) <= ENDED_DAYS * DAY_MS;
-  const open = sorted.filter((session) => session.status !== 'ended');
-  const ended = sorted.filter((session) => session.status === 'ended' && recent(session)).slice(0, ENDED_LIMIT);
-  return [...open, ...ended];
-}
+export function sessionsOverview(dataDirs: readonly string[], live: readonly LiveSession[] | null, now: number = Date.now()): SessionOverview[] {
+  const records = new Map<string, { record: SessionRecord; dataDir: string }>();
+  for (const dataDir of dataDirs) for (const record of listSessions([dataDir])) records.set(record.id, { record, dataDir });
+  const settings = new Map(dataDirs.map((dataDir) => [dataDir, settingsText(dataDir)]));
+  const firstSettings = dataDirs[0] === undefined ? null : (settings.get(dataDirs[0]) ?? null);
 
-/** Whether a session folder has a heartbeat at all (a session of a cmc from before 1.2.0 has none). */
-export function hasHeartbeat(sessionFolder: string): boolean {
-  return existsSync(join(sessionFolder, HEARTBEAT_FILE));
+  const describe = (cwd: string, dataDir: string | undefined, folder: string | undefined) => {
+    const { name, color } = identityFor(cwd, dataDir === undefined ? firstSettings : (settings.get(dataDir) ?? null));
+    const active = folder === undefined ? undefined : field(readJson(join(folder, 'agents', 'active.json')), 'active');
+    return {
+      project: { name, color },
+      held: folder === undefined ? 0 : lines(join(folder, 'queue.jsonl')),
+      agents: typeof active === 'number' && active > 0 ? Math.floor(active) : 0,
+    };
+  };
+
+  const open: SessionOverview[] = [];
+  const openIds = new Set<string>();
+  if (live !== null) {
+    for (const session of live) {
+      const known = records.get(session.sessionId);
+      openIds.add(session.sessionId);
+      open.push({
+        id: session.sessionId,
+        cwd: session.cwd,
+        ...describe(session.cwd, known?.dataDir, known?.record.dir),
+        status: session.busy ? 'working' : 'idle',
+        kind: session.kind,
+        ...(session.id === undefined ? {} : { attachId: session.id }),
+        ...(session.name === undefined ? {} : { name: session.name }),
+        // A session cmc has no record of (cmc not loaded there): its start is all there is.
+        lastActiveAt: known?.record.lastActiveAt ?? new Date(session.startedAt ?? now).toISOString(),
+        endedAt: null,
+        ...(known?.record.transcriptPath ? { transcriptPath: known.record.transcriptPath } : {}),
+      });
+    }
+  }
+
+  const ended: SessionOverview[] = [];
+  for (const { record, dataDir } of records.values()) {
+    if (openIds.has(record.id)) continue;
+    const isOpen = live === null && !record.endedAt && heardLately(record, now);
+    const turnActive = field(readJson(join(record.dir, 'state.json')), 'turnActive') === true;
+    const overview: SessionOverview = {
+      id: record.id,
+      cwd: record.cwd,
+      ...describe(record.cwd, dataDir, record.dir),
+      status: isOpen ? (turnActive ? 'working' : 'idle') : 'ended',
+      kind: isOpen ? 'interactive' : null,
+      lastActiveAt: record.lastActiveAt,
+      // Closed with its window, it never said so: its last activity is when it ended.
+      endedAt: isOpen ? null : (record.endedAt ?? record.lastActiveAt),
+      ...(record.transcriptPath ? { transcriptPath: record.transcriptPath } : {}),
+    };
+    (isOpen ? open : ended).push(overview);
+  }
+
+  const byRecent = (a: SessionOverview, b: SessionOverview) => ORDER[a.status] - ORDER[b.status] || b.lastActiveAt.localeCompare(a.lastActiveAt);
+  const recent = ended.filter((session) => now - Date.parse(session.endedAt ?? session.lastActiveAt) <= ENDED_DAYS * DAY_MS);
+  return [...open.sort(byRecent), ...recent.sort(byRecent).slice(0, ENDED_LIMIT)];
 }

@@ -12,7 +12,8 @@ import { describeError, logEvent } from '../lib/log.ts';
 import { resolveDataDir, sessionDir } from '../lib/paths.ts';
 import { listAgents } from '../lib/agents-registry.ts';
 import { saveMedia } from '../lib/media.ts';
-import { sessionsOverview } from '../lib/session-overview.ts';
+import { liveSessions, sessionsOverview } from '../lib/session-overview.ts';
+import { transcriptTail } from '../lib/transcript-tail.ts';
 import { addMessage, listMessages } from '../lib/queue.ts';
 import { updateState, readState } from '../lib/session-state.ts';
 import { armAtEnd, holdReceipt, release, select, sendMessages, takeMessages } from '../lib/release.ts';
@@ -63,6 +64,8 @@ The session is the one started in the current folder; name it with --session
   sessions [--all]     show the open sessions started in this folder (--all: every session)
                        (--format json: every session on the machine, for the hub: project, state,
                        held messages, working subagents)
+  transcript <id> [--format json]
+                       the title and last messages of a session (any folder), by its id or the start of it
   config [init]        show the settings in force and where the file is (init: write a file
                        with every setting at its default, to edit)
   config set <mode> <value>
@@ -353,13 +356,26 @@ function configCommand({ flags, positional }: ParsedArgs): string {
 
 function sessions({ flags }: ParsedArgs): string {
   // For the hub: every session on the machine, with its project, state and what it holds.
-  if (flags.format === 'json') return JSON.stringify(sessionsOverview(candidateDataDirs(flags['data-dir'])));
+  if (flags.format === 'json') return JSON.stringify(sessionsOverview(candidateDataDirs(flags['data-dir']), liveSessions()));
   const records = listSessions(candidateDataDirs(flags['data-dir']));
   if (flags.all) return records.length > 0 ? `Sessions known to cmc:\n${formatSessions(records)}` : 'cmc knows no sessions yet.';
   const here = openSessionsIn(records, process.cwd());
   return here.length > 0
     ? `Open sessions started in this folder:\n${formatSessions(here)}`
     : 'No open session was started in this folder. See "cmc sessions --all".';
+}
+
+/** The title and last messages of a session, by its id or the start of it: for the hub's Sessions tab. */
+function transcript({ flags, positional }: ParsedArgs): string {
+  const [wanted, ...rest] = positional;
+  if (wanted === undefined || rest.length > 0) throw new CmcError('BAD_USAGE', `"transcript" takes one session id.\n\n${USAGE}`);
+  const matches = listSessions(candidateDataDirs(flags['data-dir'])).filter((record) => record.id.startsWith(wanted));
+  const [record] = matches;
+  if (matches.length !== 1 || record === undefined) throw new CmcError('NO_SESSION', matches.length > 1 ? `Several sessions start with "${wanted}".` : `cmc knows no session "${wanted}".`);
+  const tail = record.transcriptPath ? transcriptTail(record.transcriptPath) : { title: null, lines: [] };
+  if (flags.format === 'json') return JSON.stringify(tail);
+  const body = tail.lines.map((line) => `${line.role === 'you' ? 'You' : 'Claude'}: ${line.text}`).join('\n\n');
+  return [tail.title ?? record.cwd, body || '(no messages yet)'].join('\n\n');
 }
 
 /** The queue commands share their grammar with the control words of the prompt. */
@@ -393,6 +409,7 @@ function main(argv: readonly string[]): string {
   if (name === 'drain') return drain(parsed);
   if (name === 'release') return releaseCommand(parsed);
   if (name === 'sessions') return sessions(parsed);
+  if (name === 'transcript') return transcript(parsed);
   if (name === 'config') return configCommand(parsed);
   if (name === 'dispatch') return dispatchCommand(parsed);
   if (name === 'agents' || name === 'log' || name === 'cancel') return agentCommand(name, parsed);

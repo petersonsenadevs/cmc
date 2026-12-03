@@ -7,6 +7,7 @@
 //
 // Engine code only: no `node:` imports. Elements are built by calling them
 // (`Box({ ... })`), which is what JSX compiles to.
+import { currentIdentity } from './identity.ts';
 import { cli, currentDataDir, markPendingInBox, onSendSettled, sendHeld, type HeldEntry, type InterfaceEngine } from './interface.ts';
 
 export const PANE_ID = 'cmc';
@@ -695,6 +696,13 @@ function startEditing(id: string): Promise<string | null> {
   return Promise.resolve(null);
 }
 
+/** This session's project, as the row above the prompt shows it; nothing until it is known. */
+function projectLine(el: PanelElements): Element[] {
+  const project = currentIdentity();
+  if (project === undefined) return [];
+  return [el.Box({ key: 'project', children: el.Text({ color: project.color, bold: true, children: `● ${project.name}` }) })];
+}
+
 /** The title row: name, the agent's state, and the tabs. */
 function drawHeader(el: PanelElements, $: PanelEngine, working: boolean, atEnd: boolean, held: number, agents: AgentEntry[]): Element {
   const { Box, Text, Button, Link } = el;
@@ -714,6 +722,8 @@ function drawHeader(el: PanelElements, $: PanelEngine, working: boolean, atEnd: 
           Box({ flexDirection: 'column', children: [Text({ bold: true, children: PRODUCT_NAME }), Link({ key: 'author', href: AUTHOR_URL, label: AUTHOR })] }),
         ],
       }),
+      // Which project this session is, in its own colour (the same as the row above the prompt).
+      ...projectLine(el),
       Text({ color: working ? COLORS.working : COLORS.done, children: statusLine(working, atEnd) }),
       Box({
         flexDirection: 'row',

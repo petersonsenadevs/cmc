@@ -49,6 +49,7 @@ import { sessionDir } from '../plugins/cmc/lib/paths.ts';
 import { addMessage, listMessages } from '../plugins/cmc/lib/queue.ts';
 import { readState, updateState } from '../plugins/cmc/lib/session-state.ts';
 import { present } from '../test-support/expect.ts';
+import { setIdentity } from '../plugins/cmc/hooks/identity.ts';
 
 const ROOT = resolve('plugins/cmc');
 const SESSION = '3e9b1c7a-5d2f-4a8e-b6c0-1f4d7a9e2b5c';
@@ -314,6 +315,20 @@ describe('panel: opening', () => {
 });
 
 describe('panel: header, tabs and modes', () => {
+  it("names this session's project in its own colour, as the row above the prompt does", async () => {
+    const w = world();
+    await w.start();
+    assert.ok(!nodes(await w.draw()).some((node) => node.props.key === 'project'), 'nothing before the project is known');
+    setIdentity({ name: 'shop', color: '#FB923C', root: 'D:\\Work\\Shop' });
+    try {
+      const line = find(await w.draw(), 'project');
+      assert.deepEqual(texts(line), ['● shop']);
+      assert.equal(ofType(line, 'Text')[0]?.props.color, '#FB923C');
+    } finally {
+      setIdentity(undefined);
+    }
+  });
+
   it('shows the state, three tabs with counts, and the modes with the one in force as primary', async () => {
     const w = world();
     await w.start();

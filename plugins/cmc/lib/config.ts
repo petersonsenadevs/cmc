@@ -8,6 +8,7 @@ import type { AgentMode, ReturnMode } from './agents-registry.ts';
 import { writeFileAtomic } from './atomic-write.ts';
 import { errorCode } from './errors.ts';
 import { isRecord } from './types.ts';
+import { readProjectSettings, type ProjectSetting } from '../hooks/identity.ts';
 
 export const CONFIG_FILE = 'config.json';
 
@@ -76,6 +77,8 @@ export interface CmcConfig {
   panelAutoOpen: boolean;
   /** Sessions inactive for longer are deleted with their queue; 0 keeps them forever. */
   retentionDays: number;
+  /** The name and colour of project folders, where the defaults (the folder's name, a colour of its own) do not suit. */
+  projects: Readonly<Record<string, ProjectSetting>>;
 }
 
 export const DEFAULT_CONFIG: CmcConfig = Object.freeze({
@@ -96,6 +99,7 @@ export const DEFAULT_CONFIG: CmcConfig = Object.freeze({
     effort: 'inherit',
   }),
   retentionDays: 30,
+  projects: Object.freeze({}),
 }) as CmcConfig;
 
 /** The settings in force, and what was wrong with the file, if anything. */
@@ -132,7 +136,7 @@ export function validateConfig(raw: unknown): { config: CmcConfig; warnings: str
   if (!isRecord(raw) || Array.isArray(raw)) return { config, warnings: ['the file must hold a JSON object; using the defaults'] };
 
   const ignored = (key: string, why: string) => warnings.push(`"${key}" ignored: ${why}; using the default`);
-  const known = new Set(['holdPrefix', 'dispatchPrefix', 'sendAtEnd', 'holdTarget', 'panelAutoOpen', 'dispatch', 'retentionDays']);
+  const known = new Set(['holdPrefix', 'dispatchPrefix', 'sendAtEnd', 'holdTarget', 'panelAutoOpen', 'dispatch', 'retentionDays', 'projects']);
   for (const key of Object.keys(raw)) if (!known.has(key) && !key.startsWith('$')) warnings.push(`unknown setting "${key}" ignored`);
 
   for (const key of ['holdPrefix', 'dispatchPrefix'] as const) {
@@ -167,6 +171,13 @@ export function validateConfig(raw: unknown): { config: CmcConfig; warnings: str
     const days = raw.retentionDays;
     if (typeof days === 'number' && Number.isInteger(days) && days >= 0 && days <= 3650) config.retentionDays = days;
     else ignored('retentionDays', 'it must be a whole number of days from 0 to 3650');
+  }
+
+  if (raw.projects !== undefined) {
+    // The same reading the identity row does, so the file and the screen agree.
+    const { projects, warnings: projectWarnings } = readProjectSettings(raw.projects);
+    config.projects = Object.freeze(projects);
+    warnings.push(...projectWarnings);
   }
 
   if (raw.dispatch !== undefined) {

@@ -46,6 +46,7 @@ describe('validateConfig', () => {
       sendAtEnd: false,
       holdTarget: 'subagent',
       retentionDays: 0,
+      projects: { 'D:\\Work\\Shop\\': { name: 'shop', color: '#38BDF8' } },
       dispatch: { context: 'pack', return: 'auto', permissionMode: 'plan', tools: ['Read', 'Bash(npm test:*)'], restrictTools: false },
     });
     assert.deepEqual(warnings, []);
@@ -56,6 +57,7 @@ describe('validateConfig', () => {
       holdTarget: 'subagent',
       panelAutoOpen: true,
       retentionDays: 0,
+      projects: { 'd:/work/shop': { name: 'shop', color: '#38BDF8' } },
       dispatch: { context: 'pack', return: 'auto', permissionMode: 'plan', tools: ['Read', 'Bash(npm test:*)'], restrictTools: false, ignoreChanges: [], keepOpenMinutes: 10, model: 'inherit', effort: 'inherit' },
     });
   });

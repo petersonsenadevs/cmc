@@ -554,6 +554,17 @@ async function drawSessionsView(el: PanelElements, $: PanelEngine): Promise<Elem
   return drawSessionDetail(el, picked, await tailOf($, picked.id), own, actions, sessionMoves(el, $, picked, here), now);
 }
 
+/**
+ * Sends a message to another open session, as Claude Code's messages between
+ * sessions go: it reaches that session's conversation, at once when it is
+ * idle, after its current step while it works.
+ */
+async function sendToSession($: PanelEngine, target: SessionEntry, text: string): Promise<string | null> {
+  if (text.trim() === '') return null;
+  const result = await $.session.send({ to: { sessionId: target.id }, text: text.trim() });
+  return result.isDelivered ? `Sent to ${target.project.name}.` : `Not sent to ${target.project.name}: ${result.reason ?? 'Claude Code did not deliver it'}.`;
+}
+
 /** Runs a cmc command for a button and notes what it said. */
 function runCli($: PanelEngine, args: readonly string[]): Promise<void> {
   return act($, async () => {
@@ -569,15 +580,23 @@ function runCli($: PanelEngine, args: readonly string[]): Promise<void> {
  * own stays there.
  */
 function sessionMoves(el: PanelElements, $: PanelEngine, target: SessionEntry, here: SessionEntry | undefined): Element[] {
-  const { Box, Text, Button } = el;
+  const { Box, Text, Button, Input } = el;
   if (target.id === here?.id) return [];
   if (target.status === 'ended') return [Text({ dimColor: true, wrap: 'wrap', children: 'Closed. Resuming it from here comes next.' })];
+  // Under its name and colour, so it is clear which session the text goes to.
+  const write = Input({
+    key: `session-write-${target.id}`,
+    placeholder: target.status === 'working' ? `Write to ${target.project.name}: it reads it after its current step` : `Write to ${target.project.name}`,
+    submitLabel: 'Send',
+    onSubmit: (value) => act($, () => sendToSession($, target, value)),
+  });
   const id = target.attachId;
   if (id === undefined) {
-    return [Text({ dimColor: true, wrap: 'wrap', children: 'It runs in a terminal of its own: go there to see it. Sessions started in the background can be switched to from here.' })];
+    return [write, Text({ dimColor: true, wrap: 'wrap', children: 'It runs in a terminal of its own: go there to see it. Sessions started in the background can be switched to from here.' })];
   }
   const run = (args: readonly string[]) => runCli($, args);
   return [
+    write,
     Box({
       key: 'session-moves',
       flexDirection: 'row',

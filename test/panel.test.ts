@@ -809,4 +809,85 @@ describe('panel: sessions', () => {
     await press(tree, 'session-back');
     assert.ok(keys(await w.draw()).includes(`session-pick-${OTHER}`));
   });
+
+  /** A world whose `cmc sessions` answers with these sessions, and that records the other cmc commands it runs. */
+  function worldWith(sessions: unknown[]) {
+    const w = world();
+    const commands: string[][] = [];
+    const run = w.$.process.run;
+    w.$.process.run = async (argv, init) => {
+      const args = argv.slice(2);
+      if (args[0] === 'sessions') return { exitCode: 0, stdout: JSON.stringify(sessions), stderr: '' };
+      if (args[0] === 'switch' || args[0] === 'open-tab') {
+        commands.push(args.slice(0, 2));
+        return { exitCode: 0, stdout: args[0] === 'switch' ? 'Switching this terminal to bbbb2222; this session keeps running in the background.' : 'blog opened in a new tab.', stderr: '' };
+      }
+      return run(argv, init);
+    };
+    return { w, commands };
+  }
+  const entry = (id: string, name: string, fields: Record<string, unknown> = {}) => ({
+    id,
+    cwd: `/w/${name}`,
+    project: { name, color: '#14B8A6' },
+    status: 'idle',
+    kind: 'background',
+    held: 0,
+    agents: 0,
+    lastActiveAt: new Date().toISOString(),
+    endedAt: null,
+    ...fields,
+  });
+
+  it('switches this terminal to a background session in one click when "cmc home" shows it, or opens it in a new tab', async () => {
+    const { w, commands } = worldWith([entry(SESSION, 'shop', { attachId: 'aaaa1111', shown: true }), entry(OTHER, 'blog', { attachId: 'bbbb2222' }), entry(CLOSED, 'api', { kind: 'interactive' })]);
+    await w.start();
+    await press(await w.draw(), 'tab-sessions');
+    let tree = await w.draw();
+    assert.ok(keys(tree).includes('session-switch-bbbb2222'), 'a background session can be switched to');
+    assert.ok(!keys(tree).includes('session-switch-aaaa1111'), 'not to this one');
+    assert.ok(!keys(tree).some((key) => key.startsWith('session-switch-') && key.includes('api')), 'nor to one with its own terminal');
+    await press(tree, 'session-switch-bbbb2222');
+    assert.deepEqual(commands, [['switch', 'bbbb2222']]);
+    assert.ok(texts(await w.draw()).includes('Switching this terminal to bbbb2222; this session keeps running in the background.'));
+
+    await press(await w.draw(), `session-pick-${OTHER}`);
+    tree = await w.draw();
+    await press(tree, 'session-tab-bbbb2222');
+    assert.deepEqual(commands.at(-1), ['open-tab', 'bbbb2222']);
+  });
+
+  it('without "cmc home", offers the new tab and says how to switch one terminal', async () => {
+    const { w } = worldWith([entry(SESSION, 'shop', { kind: 'interactive' }), entry(OTHER, 'blog', { attachId: 'bbbb2222' })]);
+    await w.start();
+    await press(await w.draw(), 'tab-sessions');
+    let tree = await w.draw();
+    assert.ok(!keys(tree).some((key) => key.startsWith('session-switch-')));
+    await press(tree, `session-pick-${OTHER}`);
+    tree = await w.draw();
+    assert.ok(keys(tree).includes('session-tab-bbbb2222'));
+    assert.ok(texts(tree).some((text) => text.includes('/bin/cmc.ts" home')));
+  });
+
+  it('writes to another session under its name, and says whether Claude Code delivered it', async () => {
+    const { w } = worldWith([entry(SESSION, 'shop'), entry(OTHER, 'blog', { kind: 'interactive', status: 'working' })]);
+    const sent: unknown[] = [];
+    w.$.session.send = async (args) => {
+      sent.push(args);
+      return { isDelivered: true };
+    };
+    await w.start();
+    await press(await w.draw(), 'tab-sessions');
+    await press(await w.draw(), `session-pick-${OTHER}`);
+    let tree = await w.draw();
+    assert.equal(find(tree, `session-write-${OTHER}`).props.placeholder, 'Write to blog: it reads it after its current step');
+    await submitInput(tree, `session-write-${OTHER}`, '  also run the linter  ');
+    assert.deepEqual(sent, [{ to: { sessionId: OTHER }, text: 'also run the linter' }]);
+    assert.ok(texts(await w.draw()).includes('Sent to blog.'));
+
+    w.$.session.send = async () => ({ isDelivered: false, reason: 'the session is gone' });
+    tree = await w.draw();
+    await submitInput(tree, `session-write-${OTHER}`, 'hello?');
+    assert.ok(texts(await w.draw()).includes('Not sent to blog: the session is gone.'));
+  });
 });
